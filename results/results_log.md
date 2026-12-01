@@ -79,7 +79,7 @@ One entry per measurement. Newest at the bottom. Never edit an old entry; add a 
 ## 2026-11-30 — Weight ROM read latency, DATA_WIDTH 8 and 16
 - Config: hw/rtl/weight_rom.sv, DEPTH 147,456 (all of W1), INIT_FILE = test_vectors/w1.hex
   (int8, sha256 f851c17d…) and test_vectors/int16/w1.hex (int16, sha256 918d39f5…), set
-  with `iverilog -P` override on tb_weight_rom.sv. Icarus Verilog 13.0. Commit: TODO
+  with `iverilog -P` override on tb_weight_rom.sv. Icarus Verilog 13.0. Commit: 7d328f9
 - Input: addr parked on word 147,455, then addresses 0–3 back to back (one per clock),
   then one idle cycle. Checked on each negedge right after addr changes.
 - Result: 6/6 PASS at BOTH widths. Every word appears on data exactly one cycle after its
