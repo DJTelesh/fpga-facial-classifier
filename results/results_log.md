@@ -95,7 +95,7 @@ One entry per measurement. Newest at the bottom. Never edit an old entry; add a 
 - Config: hw/rtl/dense_layer.sv (FSM + one mac_unit + weight_rom for W1, x and b1),
   DATA_WIDTH=8, ACC_WIDTH=32, N_IN 2304, N_OUT 64. ROM files hardcoded to test_vectors/
   (int8): w1.hex sha256 f851c17d…, b1.hex 50fe7a16…, img0_x.hex 8c7ad1e6…,
-  img0_acc1.hex 16c4fdde…. tb_dense_layer.sv, Icarus Verilog 13.0. Commit: TODO
+  img0_acc1.hex 16c4fdde…. tb_dense_layer.sv, Icarus Verilog 13.0. Commit: 6fe8d7b
 - Input: x_val[0] (img0), one start pulse after reset.
 - Result: 64/64 layer-1 accumulators bit-exact against infer_int(), neuroIDX in order
   0–63, one valid pulse per neuron, done asserted.
