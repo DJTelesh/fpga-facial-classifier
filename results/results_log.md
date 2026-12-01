@@ -75,3 +75,17 @@ One entry per measurement. Newest at the bottom. Never edit an old entry; add a 
   (2,147,483,647) on real data, so ACC_WIDTH 48 is required, not just a worst-case margin.
 - Caveats: one MAC lane, layer 1 only, simulation. Not re-synthesized at 16 bits, so DSP
   use at 16 bits is still unmeasured.
+
+## 2026-11-30 — Weight ROM read latency, DATA_WIDTH 8 and 16
+- Config: hw/rtl/weight_rom.sv, DEPTH 147,456 (all of W1), INIT_FILE = test_vectors/w1.hex
+  (int8, sha256 f851c17d…) and test_vectors/int16/w1.hex (int16, sha256 918d39f5…), set
+  with `iverilog -P` override on tb_weight_rom.sv. Icarus Verilog 13.0. Commit: TODO
+- Input: addr parked on word 147,455, then addresses 0–3 back to back (one per clock),
+  then one idle cycle. Checked on each negedge right after addr changes.
+- Result: 6/6 PASS at BOTH widths. Every word appears on data exactly one cycle after its
+  address; right after addr changes, data still holds the previous address's word.
+  int16 words 0–3: f9a8 f073 e7b7 ea4b (int8: fa f1 e8 ea), matching w1.hex.
+- Reading: the FSM must issue a weight address one cycle before the MAC consumes that
+  weight (en=1 with w = data).
+- Caveats: simulation only, 5 of 147,456 addresses read. M10K inference was checked in
+  Quartus only at int8 (4a3f8ed: 1,179,648 block memory bits); int16 not synthesized.
