@@ -71,18 +71,18 @@ module dense_layer #(
     mac_unit #(.DATA_WIDTH(DATA_WIDTH), .ACC_WIDTH(ACC_WIDTH)) mac (
         .clk(clk), .rst_n(rst_n),
         .en(mac_en), .lb(mac_lb),
-        .W1_q(w_data), .w_q(x_data), .b1_q(b_data),
-        .acc1(result)
+        .w(w_data), .x(x_data), .bias(b_data),
+        .acc(result)
     );
-    
-    weight_rom #(.WIDTH(DATA_WIDTH), .DEPTH(N_IN*N_OUT), .INIT_FILE("test_vectors/w1.hex")) w_rom (
-        .clk(clk), .adrs(w_addr), .data_out(w_data));
 
-    weight_rom #(.WIDTH(DATA_WIDTH), .DEPTH(N_IN), .INIT_FILE("test_vectors/img0_x.hex")) x_rom (
-        .clk(clk), .adrs(i), .data_out(x_data));
+    weight_rom #(.DATA_WIDTH(DATA_WIDTH), .DEPTH(N_IN*N_OUT), .INIT_FILE("test_vectors/w1.hex")) w_rom (
+        .clk(clk), .addr(w_addr), .data(w_data));
 
-    weight_rom #(.WIDTH(ACC_WIDTH), .DEPTH(N_OUT), .INIT_FILE("test_vectors/b1.hex")) b_rom (
-        .clk(clk), .adrs(n), .data_out(b_data));
+    weight_rom #(.DATA_WIDTH(DATA_WIDTH), .DEPTH(N_IN), .INIT_FILE("test_vectors/img0_x.hex")) x_rom (
+        .clk(clk), .addr(i), .data(x_data));
+
+    weight_rom #(.DATA_WIDTH(ACC_WIDTH), .DEPTH(N_OUT), .INIT_FILE("test_vectors/b1.hex")) b_rom (
+        .clk(clk), .addr(n), .data(b_data));
 
     always_comb begin
         next_state = current_state;
