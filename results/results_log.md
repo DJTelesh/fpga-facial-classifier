@@ -89,3 +89,21 @@ One entry per measurement. Newest at the bottom. Never edit an old entry; add a 
   weight (en=1 with w = data).
 - Caveats: simulation only, 5 of 147,456 addresses read. M10K inference was checked in
   Quartus only at int8 (4a3f8ed: 1,179,648 block memory bits); int16 not synthesized.
+
+
+## 2026-12-01 — dense_layer FSM, layer 1 vs golden model and latency (SIMULATED)
+- Config: hw/rtl/dense_layer.sv (FSM + one mac_unit + weight_rom for W1, x and b1),
+  DATA_WIDTH=8, ACC_WIDTH=32, N_IN 2304, N_OUT 64. ROM files hardcoded to test_vectors/
+  (int8): w1.hex sha256 f851c17d…, b1.hex 50fe7a16…, img0_x.hex 8c7ad1e6…,
+  img0_acc1.hex 16c4fdde…. tb_dense_layer.sv, Icarus Verilog 13.0. Commit: TODO
+- Input: x_val[0] (img0), one start pulse after reset.
+- Result: 64/64 layer-1 accumulators bit-exact against infer_int(), neuroIDX in order
+  0–63, one valid pulse per neuron, done asserted.
+- Latency: 147,648 cycles from start to done = 64 × 2,307 (1 LOAD_BIAS + 2,304
+  ACCUMULATE + 1 STALL + 1 OUTPUT) → 2.95 ms at 50 MHz. The 2026-10-22 testbench-driven
+  figure was 147,584; the extra 64 cycles are the one STALL per neuron that covers the
+  one-cycle ROM read.
+- Check: a copy of dense_layer with the one-cycle mac_en/mac_lb delay removed fails
+  0/64, so the test catches the ROM-latency misalignment.
+- Caveats: simulation only, int8 only, one image (img0 baked into the x ROM), layer 1
+  only, one MAC lane. Not synthesized.
