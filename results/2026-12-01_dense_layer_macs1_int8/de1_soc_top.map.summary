@@ -1,0 +1,17 @@
+Analysis & Synthesis Status : Successful - Tue Dec 01 19:40:43 2026
+Quartus Prime Version : 18.1.0 Build 625 09/12/2018 SJ Lite Edition
+Revision Name : de1_soc_top
+Top-level Entity Name : dense_layer
+Family : Cyclone V
+Logic utilization (in ALMs) : N/A
+Total registers : 96
+Total pins : 43
+Total virtual pins : 0
+Total block memory bits : 1,198,080
+Total DSP Blocks : 1
+Total HSSI RX PCSs : 0
+Total HSSI PMA RX Deserializers : 0
+Total HSSI TX PCSs : 0
+Total HSSI PMA TX Serializers : 0
+Total PLLs : 0
+Total DLLs : 0
