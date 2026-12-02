@@ -15,11 +15,18 @@ module tb_network;
     localparam int TIMEOUT  = 200000;
 
     // 1. one signal per network port
-    logic       clk;
-    logic       rst_n;
-    logic       start;
-    logic [1:0] pred;
-    logic       done;
+    logic              clk;
+    logic              rst_n;
+    logic              start;
+    logic signed [7:0] x_data;
+    logic [11:0]       x_addr;
+    logic [1:0]        pred;
+    logic              done;
+
+    // the image ROM, outside the network as on the board: all 4 images in one
+    // ROM, image k starting at word k*2304
+    logic [1:0]  img;           // which image this run uses
+    logic [13:0] rom_addr;      // 9216 words need 14 bits
 
     //for python golden numbers, one image at a time
     logic signed [31:0] acc1_mem [0:N_HIDDEN-1];
@@ -33,11 +40,21 @@ module tb_network;
 
     // 2. the design under test, ports connected by name
     network dut (
-        .clk   (clk),
-        .rst_n (rst_n),
-        .start (start),
-        .pred  (pred),
-        .done  (done)
+        .clk    (clk),
+        .rst_n  (rst_n),
+        .start  (start),
+        .x_data (x_data),
+        .x_addr (x_addr),
+        .pred   (pred),
+        .done   (done)
+    );
+
+    assign rom_addr = img * N_IN + x_addr;
+
+    weight_rom #(.DATA_WIDTH(8), .DEPTH(N_IMAGES*N_IN), .INIT_FILE("test_vectors/imgs_x.hex")) x_rom (
+        .clk  (clk),
+        .addr (rom_addr),
+        .data (x_data)
     );
 
     // Every task drives inputs on the negedge, so the network captures them on
@@ -84,9 +101,7 @@ module tb_network;
             if ($isunknown(acc2_mem[0]) || $isunknown(pred_mem[0]))
                 $fatal(1, "test vectors not loaded -- run vvp from the repo root");
 
-            // Simulation only: swap the image by reloading the image ROM inside
-            // the network. On the board, the X_FILE parameter picks the image.
-            $readmemh($sformatf("test_vectors/img%0d_x.hex", k), dut.x_rom.mem);
+            img = k;    // pick image k in the ROM, before the run starts
 
             do_reset();
             pulse_start();
