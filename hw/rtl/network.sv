@@ -76,7 +76,7 @@ module network #(
 
     // ---- argmax (contract section 7) ----
     // Signed compare, strictly greater, classes in order 0, 1, 2: ties keep the
-    // lowest index. pred is final one cycle before done, since done comes one
+    // lowest index. pred is final on the same edge done rises, since done comes one
     // cycle after layer 2's last valid.
     always_ff @(posedge clk) begin
         if (!rst_n) begin
