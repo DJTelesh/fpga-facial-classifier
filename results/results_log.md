@@ -178,3 +178,40 @@ One entry per measurement. Newest at the bottom. Never edit an old entry; add a 
   acc2, so a fault is located to the right stage.
 - Caveats: simulation only, int8 only, 4 images. Not synthesized; two dense_layer
   instances means 2 MACs (2 DSPs expected, unmeasured). No board top level yet.
+
+## 2026-12-02 — network_selftest ON HARDWARE (DE1-SoC), full int8 network
+- Config: network_selftest = network (2 × dense_layer, requant, h RAM, argmax) + 4-image
+  ROM (imgs_x.hex, image k at word k*2304) + golden-class ROM (imgs_pred.hex) + on-chip
+  checker. NUM_MACS=1 per layer, DATA_WIDTH=8, ACC_WIDTH=32, M1 30446, S1 28. Device
+  5CSEMA5F31C6, Quartus Prime Lite 18.1.0 Build 625. SDC: layer_selftest.sdc (CLOCK_50,
+  20 ns). Commit: c0c1da5 (RTL from 0452706; qsf with network_selftest as top level and
+  SW[9:0] pins)
+- Vectors (sha256 of the committed files): w1 f851c17d…, b1 50fe7a16…, w2 9d6e2b0a…,
+  b2 32dd5f0a…, imgs_x a2e28de9…, imgs_pred c890e268…, quant_params.svh bbc3a686…
+  (int weights sha256 f1c6b884…)
+- Input: x_val[0:4], selected with SW[1:0], one KEY1 run per image.
+- RESULT: PASS on all 4 images (LEDR1). HEX0 = predicted class, checked for each
+  setting: SW 00 → 2, 01 → 1, 10 → 1, 11 → 0, matching imgs_pred.hex (2, 1, 1, 0) and
+  the 2026-12-01 network simulation. HEX0 changing with SW also confirms the SW pins.
+- Cycles on HEX5–HEX1: TODO (simulation: 0x2418A = 147,850 = 2.957 ms at 50 MHz)
+- Resources (Fitter): 252 ALMs, 268 registers, 67 pins, 4 DSP blocks, 155 M10K of 397
+  (39%), 1,255,424 block memory bits.
+  - M10K: W1 144, image ROM 9 (9,216 × 8), W2 1, h RAM 1. Bias ROMs (b1, b2) and the
+    golden-class ROM are built in logic, not M10K.
+  - DSP: 1 per MAC (layer 1, layer 2) + 2 for the requant multiply (32-bit acc × M1).
+- Timing: Fmax 72.35 MHz at Slow 1100mV 85C. Worst setup slack 6.171 ns (Slow 0C),
+  worst hold slack 0.168 ns (Fast corner). Unconstrained clocks 0. Met at 50 MHz.
+- Unconstrained I/O: 4 inputs (KEY0, KEY1, SW0, SW1), 44 outputs (LEDR, HEX); expected,
+  no I/O delays set.
+- Critical Warning 127005 (b2 ROM: design depth 4, file depth 3): the bias ROM address is
+  $clog2(3) = 2 bits, so Quartus builds 4 words and zero-fills word 3. Never loaded as a
+  bias (only neurons 0–2 are); the generated MIF holds the right b2 values. Expected.
+- Compile time: Analysis & Synthesis 4:46, total 5:55.
+- Reading: the full network adds 50 ALMs, 81 registers, 3 DSP and 7 M10K over
+  layer_selftest (202 / 187 / 1 / 148), and Fmax goes 72.1 → 72.35 MHz (noise): adding
+  layer 2 and requant did not lower Fmax. Critical path not identified (the default
+  timing report has no path detail).
+- Raw reports: results/2026-12-02_network_selftest_int8/
+- Caveats: 4 images, int8 only, one MAC per layer. No negative control yet on this
+  build (LEDR2 / FAIL not seen lit); the layer_selftest negative control does not cover
+  pred. Cycle count not yet recorded from the board.

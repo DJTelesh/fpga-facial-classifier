@@ -1,0 +1,20 @@
+Fitter Status : Successful - Wed Dec 02 02:49:09 2026
+Quartus Prime Version : 18.1.0 Build 625 09/12/2018 SJ Lite Edition
+Revision Name : de1_soc_top
+Top-level Entity Name : network_selftest
+Family : Cyclone V
+Device : 5CSEMA5F31C6
+Timing Models : Final
+Logic utilization (in ALMs) : 252 / 32,070 ( < 1 % )
+Total registers : 268
+Total pins : 67 / 457 ( 15 % )
+Total virtual pins : 0
+Total block memory bits : 1,255,424 / 4,065,280 ( 31 % )
+Total RAM Blocks : 155 / 397 ( 39 % )
+Total DSP Blocks : 4 / 87 ( 5 % )
+Total HSSI RX PCSs : 0
+Total HSSI PMA RX Deserializers : 0
+Total HSSI TX PCSs : 0
+Total HSSI PMA TX Serializers : 0
+Total PLLs : 0 / 6 ( 0 % )
+Total DLLs : 0 / 4 ( 0 % )
