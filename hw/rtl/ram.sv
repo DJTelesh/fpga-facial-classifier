@@ -28,3 +28,5 @@ module ram #(
         rdata <= mem[raddr];
     end
 endmodule
+
+`default_nettype wire
