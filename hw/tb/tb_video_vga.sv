@@ -1,9 +1,15 @@
-// bt656_rx + frame_writer + frame_ram + vga_out: a generated BT.656 stream in, VGA out.
-// Checks every stored pixel, then one whole VGA frame clock by clock (syncs, blanking
-// and every pixel) against values computed here from the stream's pattern, then one
-// frame of the colour-bar test pattern.
+// bt656_rx + frame_writer + frame_ram + tile_builder + vga_out: a generated BT.656 stream
+// in, VGA out. Expected values are computed here from the stream's pattern, independently
+// of the RTL.
+//   Phase 1 (pattern 0, every sample different): every stored pixel, every tile pixel,
+//            the write counts and tile ticks; then one whole VGA frame clock by clock
+//            (syncs, blanking, every pixel, including the face-box frame and the tile
+//            thumbnail).
+//   Phase 2 (pattern 1, flat over each tile block, luma 1-254): stored and tile pixels
+//            again, which covers the stretch's clamps at 0 and 255.
+//   Phase 3: one VGA frame of the colour-bar test pattern.
 // Run from the REPO ROOT:
-//   iverilog -g2012 -o tb_video_vga.vvp hw/rtl/bt656_rx.sv hw/rtl/frame_writer.sv hw/rtl/frame_ram.sv hw/rtl/vga_out.sv hw/tb/tb_video_vga.sv
+//   iverilog -g2012 -o tb_video_vga.vvp hw/rtl/bt656_rx.sv hw/rtl/frame_writer.sv hw/rtl/frame_ram.sv hw/rtl/tile_builder.sv hw/rtl/vga_out.sv hw/tb/tb_video_vga.sv
 //   vvp -n tb_video_vga.vvp
 // NTSC timing instead of PAL: add -Ptb_video_vga.PAL=0 to the iverilog line.
 `timescale 1ns/1ps
@@ -20,6 +26,7 @@ module tb_video_vga;
     localparam int TOP1   = PAL ? 23  : 20;
     localparam int W = 320, H = 240, X0 = 40;
     localparam int V_OFF  = (ACTIVE - H) / 2;            // first stored active line
+    localparam int TN = 48, BOX_R0 = 24, BOX_C0 = 64;    // tile, face box (stored pixels)
 
     logic clk27 = 0, clk50 = 0;
     always #18.5 clk27 = ~clk27;
@@ -33,6 +40,11 @@ module tb_video_vga;
     logic        we;
     logic [16:0] waddr, raddr;
     logic [7:0]  wdata, rdata;
+    logic [7:0]  wrow;
+    logic [8:0]  wcol;
+    logic        t_we, tick;
+    logic [11:0] t_addr, taddr;
+    logic [7:0]  t_data, tdata;
     logic [7:0]  VGA_R, VGA_G, VGA_B;
     logic        VGA_CLK, VGA_HS, VGA_VS, VGA_BLANK_N, VGA_SYNC_N;
 
@@ -45,15 +57,25 @@ module tb_video_vga;
         .clk(clk27), .rst_n(rst_n),
         .trs(trs), .trs_f(trs_f), .trs_v(trs_v), .trs_h(trs_h),
         .y_valid(y_valid), .y(y), .x(x),
-        .we(we), .waddr(waddr), .wdata(wdata));
+        .we(we), .waddr(waddr), .wdata(wdata), .wrow(wrow), .wcol(wcol));
 
     frame_ram #(.DEPTH(W * H), .AW(17)) ram (
         .wclk(clk27), .we(we), .waddr(waddr), .wdata(wdata),
         .rclk(clk50), .raddr(raddr), .rdata(rdata));
 
-    vga_out #(.W(W), .H(H)) vga (
+    tile_builder #(.N(TN), .ROW0(BOX_R0), .COL0(BOX_C0)) tiles (
+        .clk(clk27), .rst_n(rst_n),
+        .we(we), .wrow(wrow), .wcol(wcol), .wdata(wdata),
+        .t_we(t_we), .t_addr(t_addr), .t_data(t_data), .tick(tick));
+
+    frame_ram #(.DEPTH(TN * TN), .AW(12)) tile (
+        .wclk(clk27), .we(t_we), .waddr(t_addr), .wdata(t_data),
+        .rclk(clk50), .raddr(taddr), .rdata(tdata));
+
+    vga_out #(.W(W), .H(H), .BOX_R0(BOX_R0), .BOX_C0(BOX_C0), .BOX_SIDE(4 * TN),
+              .TN(TN), .THUMB_X(16), .THUMB_Y(16)) vga (
         .clk(clk50), .rst_n(rst_n), .test_pattern(test_pattern),
-        .raddr(raddr), .rdata(rdata),
+        .raddr(raddr), .rdata(rdata), .taddr(taddr), .tdata(tdata),
         .VGA_R(VGA_R), .VGA_G(VGA_G), .VGA_B(VGA_B), .VGA_CLK(VGA_CLK),
         .VGA_HS(VGA_HS), .VGA_VS(VGA_VS), .VGA_BLANK_N(VGA_BLANK_N),
         .VGA_SYNC_N(VGA_SYNC_N));
@@ -63,8 +85,17 @@ module tb_video_vga;
         return {1'b1, f, v, h, v ^ h, f ^ h, f ^ v, f ^ v ^ h};
     endfunction
 
+    // Luma of active line `line`, sample `px`. Never 00 or FF.
+    //   0: 16-235, every neighbouring sample different
+    //   1: 1-254, constant over 8 samples x 4 lines (one tile block, which starts at a
+    //      sample multiple of 8 and a line multiple of 4 in both PAL and NTSC)
+    int pat_mode = 0;
+
     function automatic logic [7:0] pattern(input int line, input int px);
-        return 8'(16 + ((px * 3 + line * 7) % 220));
+        if (pat_mode == 0)
+            return 8'(16 + ((px * 3 + line * 7) % 220));
+        else
+            return 8'(1 + (((px / 8) * 37 + (line / 4) * 53) % 254));
     endfunction
 
     task automatic send(input logic [7:0] b);
@@ -102,6 +133,22 @@ module tb_video_vga;
                    int'(pattern(r + V_OFF, X0 + 2 * c + 1))) / 2);
     endfunction
 
+    // Tile pixel (i, j): sum of the 4 x 4 stored pixels, mapped 16*16 -> 0, 16*235 -> 255.
+    logic [7:0] exp_tile [TN * TN];
+
+    task automatic compute_tile();
+        int s, p;
+        for (int i = 0; i < TN; i++)
+            for (int j = 0; j < TN; j++) begin
+                s = 0;
+                for (int a = 0; a < 4; a++)
+                    for (int b = 0; b < 4; b++)
+                        s += stored(BOX_R0 + 4 * i + a, BOX_C0 + 4 * j + b);
+                p = (s <= 256) ? 0 : ((s - 256) * 299) / 4096;
+                exp_tile[i * TN + j] = 8'((p > 255) ? 255 : p);
+            end
+    endtask
+
     int fails = 0;
 
     task automatic check(input string name, input int got, input int expected);
@@ -113,10 +160,64 @@ module tb_video_vga;
         end
     endtask
 
-    int writes = 0;
+    int   writes = 0, t_writes = 0, ticks = 0;
+    logic tick_prev = 0;
     always @(posedge clk27)
-        if (rst_n && we)
-            writes++;
+        if (rst_n) begin
+            if (we)
+                writes++;
+            if (t_we)
+                t_writes++;
+            if (tick !== tick_prev)
+                ticks++;
+            tick_prev = tick;
+        end
+
+    // Stream two fields, then check both RAMs.
+    task automatic run_fields(input string tag);
+        int errs, n0, n255;
+        writes = 0;
+        t_writes = 0;
+        ticks = 0;
+        send_field(1'b0);
+        send_field(1'b1);
+        repeat (3) send_line(1'b0, 1'b1, 0);
+        repeat (10) @(negedge clk27);
+
+        // Field 0 may be stored with a different row offset (phase 1: none measured yet);
+        // field 1 overwrites every row and every tile pixel, so the RAMs hold field 1.
+        check({tag, " frame buffer writes, 2 fields"}, writes, 2 * W * H);
+        check({tag, " tile writes, 2 fields"}, t_writes, 2 * TN * TN);
+        check({tag, " tile ticks, 2 fields"}, ticks, 2);
+
+        errs = 0;
+        for (int r = 0; r < H; r++)
+            for (int c = 0; c < W; c++)
+                if (ram.mem[r * W + c] !== stored(r, c)) begin
+                    errs++;
+                    if (errs <= 10)
+                        $display("FAIL stored pixel row %0d col %0d: %h, expected %h",
+                                 r, c, ram.mem[r * W + c], stored(r, c));
+                end
+        check({tag, " stored pixel mismatches"}, errs, 0);
+
+        compute_tile();
+        errs = 0;
+        n0 = 0;
+        n255 = 0;
+        for (int k = 0; k < TN * TN; k++) begin
+            if (tile.mem[k] !== exp_tile[k]) begin
+                errs++;
+                if (errs <= 10)
+                    $display("FAIL tile pixel %0d (row %0d col %0d): %0d, expected %0d",
+                             k, k / TN, k % TN, tile.mem[k], exp_tile[k]);
+            end
+            n0   += (exp_tile[k] == 8'd0);
+            n255 += (exp_tile[k] == 8'd255);
+        end
+        check({tag, " tile pixel mismatches"}, errs, 0);
+        $display("     (%s %0d tile pixels clamped to 0, %0d to 255)", tag, n0, n255);
+    endtask
 
     // Wait until the DAC sees VGA_VS fall: that sample is pixel h = 0 of line v = 490.
     // prev starts from the current VS, so a call made while VS is already low waits
@@ -133,10 +234,12 @@ module tb_video_vga;
     endtask
 
     // Check every DAC sample of one frame, from a VS fall to the next one inclusive,
-    // against the VGA timing written out independently of vga_out.
+    // against the VGA timing and screen layout written out independently of vga_out:
+    // thumbnail at x 16-111, y 16-111; face box x 128-511, y 48-431, green frame 2 pixels
+    // wide around it.
     task automatic check_frame(input bit bars, output int errs);
         int h, v, k;
-        bit vis, hs, vs;
+        bit vis, hs, vs, thumb, box, frame;
         logic [7:0] er, eg, eb;
         logic [2:0] bar;
         errs = 0;
@@ -145,14 +248,23 @@ module tb_video_vga;
                 @(posedge VGA_CLK);
             h = k % 800;
             v = (490 + k / 800) % 525;
-            vis = (h < 640) && (v < 480);
-            hs  = !((h >= 656) && (h < 752));
-            vs  = !((v >= 490) && (v < 492));
-            bar = 3'(h / 80);
+            vis   = (h < 640) && (v < 480);
+            hs    = !((h >= 656) && (h < 752));
+            vs    = !((v >= 490) && (v < 492));
+            thumb = (h >= 16) && (h < 112) && (v >= 16) && (v < 112);
+            box   = (h >= 128) && (h < 512) && (v >= 48) && (v < 432);
+            frame = (h >= 126) && (h < 514) && (v >= 46) && (v < 434) && !box;
+            bar   = 3'(h / 80);
             if (!vis)
                 {er, eg, eb} = 24'h0;
             else if (bars)
                 {er, eg, eb} = {{8{~bar[1]}}, {8{~bar[2]}}, {8{~bar[0]}}};
+            else if (thumb) begin
+                er = exp_tile[((v - 16) / 2) * TN + (h - 16) / 2];
+                eg = er;
+                eb = er;
+            end else if (frame)
+                {er, eg, eb} = 24'h00FF00;
             else begin
                 er = stored(v / 2, h / 2);
                 eg = er;
@@ -169,7 +281,7 @@ module tb_video_vga;
         end
     endtask
 
-    int mem_errs, vga_errs;
+    int vga_errs;
 
     initial begin
         $display("%s timing: %0d active lines/field, rows %0d-%0d stored, samples %0d-%0d",
@@ -180,29 +292,14 @@ module tb_video_vga;
         repeat (4) @(negedge clk27);
         rst_n = 1;
 
-        // Field 0 is stored with no offset (nothing measured yet); field 1 then uses
-        // field 0's line count and overwrites every row, so the result is field 1.
-        send_field(1'b0);
-        send_field(1'b1);
-        repeat (3) send_line(1'b0, 1'b1, 0);
-        repeat (10) @(negedge clk27);
-
-        check("frame buffer writes, 2 fields", writes, 2 * W * H);
-
-        mem_errs = 0;
-        for (int r = 0; r < H; r++)
-            for (int c = 0; c < W; c++)
-                if (ram.mem[r * W + c] !== stored(r, c)) begin
-                    mem_errs++;
-                    if (mem_errs <= 10)
-                        $display("FAIL stored pixel row %0d col %0d: %h, expected %h",
-                                 r, c, ram.mem[r * W + c], stored(r, c));
-                end
-        check("stored pixel mismatches", mem_errs, 0);
-
+        pat_mode = 0;
+        run_fields("pattern 0:");
         wait_vs_fall();
         check_frame(0, vga_errs);
-        check("VGA frame mismatches, camera picture", vga_errs, 0);
+        check("VGA frame mismatches, camera view", vga_errs, 0);
+
+        pat_mode = 1;
+        run_fields("pattern 1:");
 
         @(negedge clk50);
         test_pattern = 1;

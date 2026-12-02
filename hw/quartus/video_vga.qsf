@@ -1,4 +1,5 @@
-# video_vga: composite video in (ADV7180) -> 320 x 240 grayscale frame buffer -> VGA 640 x 480.
+# video_vga: composite video in (ADV7180) -> 320 x 240 grayscale frame buffer -> VGA 640 x 480,
+# with the face box and its 48 x 48 network input tile (thumbnail on screen).
 # Contains video_probe (decoder reset, I2C config, LEDs, HEX). Separate project from
 # de1_soc_top and video_probe; all three live in hw/quartus/.
 set_global_assignment -name FAMILY "Cyclone V"
@@ -11,6 +12,7 @@ set_global_assignment -name SDC_FILE video_vga.sdc
 set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/video_vga.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/frame_writer.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/frame_ram.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/tile_builder.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/vga_out.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/video_probe.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/bt656_rx.sv

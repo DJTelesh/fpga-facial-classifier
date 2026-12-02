@@ -272,3 +272,44 @@ One entry per measurement. Newest at the bottom. Never edit an old entry; add a 
   lines are shown, with no aspect correction. A displayed frame can mix two fields
   (tearing). The pixel clock is 25.000 MHz, not the standard 25.175 MHz; this monitor
   accepted it.
+
+## 2026-12-02 — video_vga + face box and 48 × 48 tile ON HARDWARE (DE1-SoC)
+- Config: video_vga as in the previous entry, plus:
+  - frame_writer: also outputs the row and column of each stored pixel.
+  - tile_builder (TD_CLK27): the face box, stored pixels rows 24–215 and columns 64–255
+    (centre 192 × 192), is reduced to 48 × 48 while the field arrives. Each tile pixel is
+    the sum of 4 × 4 stored pixels (8 luma samples × 4 lines), then stretched:
+    t = clamp((sum − 256) × 299 / 4096, 0, 255), so luma 16 → 0 and 235 → 255. Written
+    to a 2304 × 8 dual-clock tile RAM, address row × 48 + column. A tick toggles after
+    each complete tile (not used yet).
+  - vga_out: a green frame 2 pixels wide just outside the box (screen x 128–511,
+    y 48–431), and the tile drawn 2 × 2 per pixel at screen x 16–111, y 16–111.
+  - Quartus Prime Lite 23.1std.0 Build 991. Commit: the one that adds this entry.
+- Simulation (tb_video_vga, PAL and NTSC, both PASS):
+  - Pattern 0 (every sample different): 153,600 frame-buffer writes, 4,608 tile writes
+    and 2 tile ticks over 2 fields. 0 of 76,800 stored pixels and 0 of 2,304 tile pixels
+    mismatched. One full VGA frame, every DAC sample including the frame and thumbnail:
+    0 mismatches.
+  - Pattern 1 (flat over each tile block, luma 1–254): 0 stored and 0 tile mismatches.
+    145 tile pixels clamp to 0 and 178 to 255, so both clamps are exercised.
+  - Colour-bar frame: 0 mismatches.
+  - Negative controls: stretch constant 298 instead of 299 → 1,048 tile mismatches
+    (pattern 0); green frame starting 1 pixel late on the left → 388 VGA mismatches (one
+    per frame row). Both caught.
+- RESULT (board): green face box and tile thumbnail shown over the live camera picture.
+  Checked by eye and reported as correct ("perfect"): the thumbnail shows the box
+  contents. Brightness stretch and box size accepted as they are.
+- Resources (Fitter): 1,045 ALMs, 1,303 registers, 108 pins, 80 M10K of 397 (20%),
+  632,832 block memory bits (frame buffer 614,400 + tile 18,432), 1 DSP (the × 299 in
+  the stretch). The tile_builder column accumulators (48 × 12 bits) are in registers
+  (asynchronous read, not inferred as RAM).
+- Timing: Fmax CLOCK_50 108.37 MHz, TD_CLK27 69.81 MHz (Slow 1100mV 85C; it was
+  165.18 MHz without tile_builder). Worst setup slack 10.772 ns (CLOCK_50), 22.713 ns
+  (TD_CLK27); worst hold slack 0.139 ns. Met at 50 and 27 MHz.
+- Warnings: 32, no critical warnings. The same kinds as the previous entry, plus a
+  second 276027 (undefined read-during-write) for the dual-clock tile RAM.
+- Compile time: total 4:18 (Fitter 4:01).
+- Raw reports: results/2026-12-02_video_vga_tile/
+- Caveats: pass/fail by eye only. The tile was not compared with Python on real camera
+  data. The camera standard (PAL/NTSC) is still not recorded. The box is 9% wider than
+  tall on the sensor in PAL (stored-pixel aspect about 1.09), with no correction.

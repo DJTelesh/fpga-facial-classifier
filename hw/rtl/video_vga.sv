@@ -4,6 +4,10 @@
 // Live camera view on VGA: composite video in (VIDEO IN jack, ADV7180) -> 320 x 240
 // grayscale frame buffer in M10K -> 640 x 480 VGA (each stored pixel drawn 2 x 2).
 //
+// The face box (green frame, centre 192 x 192 stored pixels) is reduced to the network's
+// 48 x 48 input tile as the video arrives (tile_builder, 4 x 4 mean + 16-235 -> 0-255
+// stretch); the tile is shown 2 x 2 per pixel in the top-left corner of the screen.
+//
 // The video_probe design runs inside unchanged: it resets and configures the decoder
 // and drives the LEDs and HEX displays, so all its checks still work here:
 //   KEY[0]     reset
@@ -33,6 +37,10 @@ module video_vga (
     output logic       VGA_SYNC_N
 );
     localparam int W = 320, H = 240;
+    localparam int TN = 48;                         // tile size
+    localparam int BOX_SIDE = 4 * TN;               // face box, in stored pixels
+    localparam int BOX_R0 = (H - BOX_SIDE) / 2;     // 24
+    localparam int BOX_C0 = (W - BOX_SIDE) / 2;     // 64
 
     // 1. Decoder control and diagnostics
     video_probe diag (
@@ -57,6 +65,11 @@ module video_vga (
     logic        we;
     logic [16:0] waddr, raddr;
     logic [7:0]  wdata, rdata;
+    logic [7:0]  wrow;
+    logic [8:0]  wcol;
+    logic        t_we, tile_tick;
+    logic [11:0] t_addr, taddr;
+    logic [7:0]  t_data, tdata;
 
     bt656_rx rx (
         .clk(TD_CLK27), .rst_n(vrst_sync[1]), .data(TD_DATA),
@@ -67,16 +80,26 @@ module video_vga (
         .clk(TD_CLK27), .rst_n(vrst_sync[1]),
         .trs(trs), .trs_f(trs_f), .trs_v(trs_v), .trs_h(trs_h),
         .y_valid(y_valid), .y(y), .x(x),
-        .we(we), .waddr(waddr), .wdata(wdata));
+        .we(we), .waddr(waddr), .wdata(wdata), .wrow(wrow), .wcol(wcol));
 
     frame_ram #(.DEPTH(W * H), .AW(17)) fb (
         .wclk(TD_CLK27), .we(we), .waddr(waddr), .wdata(wdata),
         .rclk(CLOCK_50), .raddr(raddr), .rdata(rdata));
 
+    tile_builder #(.N(TN), .ROW0(BOX_R0), .COL0(BOX_C0)) tiles (
+        .clk(TD_CLK27), .rst_n(vrst_sync[1]),
+        .we(we), .wrow(wrow), .wcol(wcol), .wdata(wdata),
+        .t_we(t_we), .t_addr(t_addr), .t_data(t_data), .tick(tile_tick));
+
+    frame_ram #(.DEPTH(TN * TN), .AW(12)) tile (
+        .wclk(TD_CLK27), .we(t_we), .waddr(t_addr), .wdata(t_data),
+        .rclk(CLOCK_50), .raddr(taddr), .rdata(tdata));
+
     // 4. Frame buffer -> VGA (CLOCK_50)
-    vga_out #(.W(W), .H(H)) vga (
+    vga_out #(.W(W), .H(H), .BOX_R0(BOX_R0), .BOX_C0(BOX_C0), .BOX_SIDE(BOX_SIDE),
+              .TN(TN), .THUMB_X(16), .THUMB_Y(16)) vga (
         .clk(CLOCK_50), .rst_n(rst_sync[1]), .test_pattern(SW[9]),
-        .raddr(raddr), .rdata(rdata),
+        .raddr(raddr), .rdata(rdata), .taddr(taddr), .tdata(tdata),
         .VGA_R(VGA_R), .VGA_G(VGA_G), .VGA_B(VGA_B), .VGA_CLK(VGA_CLK),
         .VGA_HS(VGA_HS), .VGA_VS(VGA_VS), .VGA_BLANK_N(VGA_BLANK_N),
         .VGA_SYNC_N(VGA_SYNC_N));
