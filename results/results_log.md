@@ -152,3 +152,29 @@ One entry per measurement. Newest at the bottom. Never edit an old entry; add a 
   (119 / 98), and Fmax drops from 74.05 to 72.1 MHz; still met at 50 MHz.
 - Caveats: one image, layer 1 only, int8 only, one MAC lane. No raw reports in the repo
   for this compile yet.
+
+## 2026-12-01 — network (full int8 inference), simulation vs golden model
+- Config: hw/rtl/network.sv = image ROM -> dense_layer (2304->64) -> requant -> h RAM
+  (ram, 64 x 8) -> dense_layer (64->3) -> argmax. One MAC per layer (two dense_layer
+  instances), DATA_WIDTH=8, ACC_WIDTH=32. M1 30446, S1 28 from
+  test_vectors/quant_params.svh. Vectors: test_vectors/ (int8, weights sha256
+  f1c6b884…), from gen_vectors.py at 4defd84. tb_network.sv, Icarus Verilog 13.0.
+  Commit: 5f75168
+- Input: x_val[0:4] (img0–img3), one run per image, reset before each. The testbench
+  swaps the image by reloading the image ROM (simulation only).
+- Stages checked, every value as it appears, bit-exact vs infer_int():
+  acc1 (layer 1 result + neuroIDX) 64/64, h_q (requant output + index) 64/64,
+  acc2 (layer 2 result + neuroIDX) 3/3, pred 1/1 — per image. 4 × 132 = 528 values,
+  0 mismatches.
+- Result: pred img0 2, img1 1, img2 1, img3 0, all matching img{k}_pred.hex.
+- Cycles start->done: 147,850 for every image, predicted before running:
+  147,648 (layer 1 = 64 × 2,307) + 1 (layer 1's DONE cycle, when layer 2 sees start)
+  + 201 (layer 2 = 3 × (1 LOAD_BIAS + 64 ACCUMULATE + 1 STALL + 1 OUTPUT)).
+  Counted as in tb_dense_layer: clock edges from the edge that captures start (layer 1
+  enters LOAD_BIAS) to the edge that enters layer 2's DONE. At 50 MHz: 2.957 ms per
+  inference (~338/s). Layer 2 + handoff is 202 cycles (0.14%).
+- Check: two broken copies of network. Argmin instead of argmax: pred wrong on 4/4
+  images. h RAM written one address off: acc1 and h_q still pass, first mismatch at
+  acc2, so a fault is located to the right stage.
+- Caveats: simulation only, int8 only, 4 images. Not synthesized; two dense_layer
+  instances means 2 MACs (2 DSPs expected, unmeasured). No board top level yet.
