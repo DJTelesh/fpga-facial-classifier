@@ -1,0 +1,99 @@
+`timescale 1ns/1ps
+`default_nettype none
+
+// The whole network, int8: image -> layer 1 -> requant -> h RAM -> layer 2 -> argmax.
+// quant_params.svh is found through the include path: -I test_vectors in Icarus,
+// a search path to ../../test_vectors in Quartus. The default file paths are
+// relative to the repo root; a Quartus top level overrides them with ../../ paths.
+module network #(
+    W1_FILE = "test_vectors/w1.hex",
+    B1_FILE = "test_vectors/b1.hex",
+    W2_FILE = "test_vectors/w2.hex",
+    B2_FILE = "test_vectors/b2.hex",
+    X_FILE  = "test_vectors/img0_x.hex"
+    )
+    (
+    input logic clk,
+    input logic rst_n,
+    input logic start,
+
+    output logic [1:0] pred,         // 0, 1 or 2; valid while done is high and after
+    output logic       done          // high for one cycle when pred is ready
+);
+
+    `include "quant_params.svh"      // M1, S1, written by gen_vectors.py
+
+    // ---- wires between the blocks ----
+    logic [11:0]        x_addr;      // layer1 -> image ROM
+    logic signed [7:0]  x_data;      // image ROM -> layer1
+    logic               l1_valid, l1_done;
+    logic [5:0]         l1_idx;
+    logic signed [31:0] l1_result;   // acc1, one per hidden neuron
+
+    logic               h_valid;     // requant -> h RAM
+    logic [5:0]         h_idx;
+    logic [7:0]         h;           // h_q, 0..127
+
+    logic [5:0]         h_addr;      // layer2 -> h RAM
+    logic signed [7:0]  h_data;      // h RAM -> layer2
+
+    logic               l2_valid, l2_done;
+    logic [1:0]         l2_idx;
+    logic signed [31:0] l2_result;   // acc2, one per class
+    logic signed [31:0] best;        // largest acc2 so far
+
+    // ---- image ----
+    weight_rom #(.DATA_WIDTH(8), .DEPTH(2304), .INIT_FILE(X_FILE)) x_rom (
+        .clk(clk), .addr(x_addr), .data(x_data));
+
+    // ---- layer 1: 2304 -> 64 ----
+    dense_layer #(.N_IN(2304), .N_OUT(64), .W_FILE(W1_FILE), .B_FILE(B1_FILE)) layer1 (
+        .clk(clk), .rst_n(rst_n),
+        .start(start),                       // network's start goes straight in
+        .x_addr(x_addr), .x_data(x_data),
+        .valid(l1_valid), .neuroIDX(l1_idx), .result(l1_result),
+        .done(l1_done));
+
+    // ---- ReLU + requantize: acc1 -> h_q, one cycle later ----
+    requant #(.ACC_WIDTH(32), .M1(M1), .S1(S1), .IDX_WIDTH(6), .DATA_WIDTH(8)) rq (
+        .clk(clk), .rst_n(rst_n),
+        .in_valid(l1_valid), .in_idx(l1_idx), .acc(l1_result),
+        .out_valid(h_valid), .out_idx(h_idx), .h(h));
+
+    // ---- h RAM: requant writes it, layer 2 reads it ----
+    ram #(.DATA_WIDTH(8), .DEPTH(64)) h_ram (
+        .clk(clk),
+        .wen(h_valid), .waddr(h_idx), .wdata(h),
+        .raddr(h_addr), .rdata(h_data));
+
+    // ---- layer 2: 64 -> 3 ----
+    // Starts on l1_done. The last h is written into the RAM at the end of that
+    // same cycle, and layer 2's first read is at least two cycles later.
+    dense_layer #(.N_IN(64), .N_OUT(3), .W_FILE(W2_FILE), .B_FILE(B2_FILE)) layer2 (
+        .clk(clk), .rst_n(rst_n),
+        .start(l1_done),
+        .x_addr(h_addr), .x_data(h_data),
+        .valid(l2_valid), .neuroIDX(l2_idx), .result(l2_result),
+        .done(l2_done));
+
+    // ---- argmax (contract section 7) ----
+    // Signed compare, strictly greater, classes in order 0, 1, 2: ties keep the
+    // lowest index. pred is final one cycle before done, since done comes one
+    // cycle after layer 2's last valid.
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            best <= 0;
+            pred <= 0;
+        end else if (l2_valid) begin
+            if (l2_idx == 0 || l2_result > best) begin
+                best <= l2_result;
+                pred <= l2_idx;
+            end
+        end
+    end
+
+    assign done = l2_done;
+
+endmodule
+
+`default_nettype wire
