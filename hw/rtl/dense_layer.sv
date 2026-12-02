@@ -7,13 +7,16 @@ module dense_layer #(
     N_IN       = 2304,
     N_OUT      = 64,
     W_FILE     = "test_vectors/w1.hex",
-    X_FILE     = "test_vectors/img0_x.hex",
     B_FILE     = "test_vectors/b1.hex"
 ) (
     input  logic                        clk,
     input  logic                        rst_n,
-    input  logic                        start, 
+    input  logic                        start,
+    // The inputs come from outside (a ROM for layer 1, the h RAM for layer 2).
+    // x_data must be the word at x_addr ONE cycle later, like weight_rom and ram.
+    input  logic signed [DATA_WIDTH-1:0] x_data,
 
+    output logic [$clog2(N_IN)-1:0]     x_addr,
     output logic                        valid,
     output logic [$clog2(N_OUT)-1:0]    neuroIDX,
     output logic signed [ACC_WIDTH-1:0] result,
@@ -27,6 +30,7 @@ module dense_layer #(
     logic mac_en,     mac_lb;
 
     assign neuroIDX = n;
+    assign x_addr   = i;
 
     typedef enum logic [2:0] {
         IDLE,
@@ -68,7 +72,7 @@ module dense_layer #(
         end
     end
 
-    logic signed [DATA_WIDTH-1:0] w_data, x_data;
+    logic signed [DATA_WIDTH-1:0] w_data;
     logic signed [ACC_WIDTH-1:0]  b_data;
 
     mac_unit #(.DATA_WIDTH(DATA_WIDTH), .ACC_WIDTH(ACC_WIDTH)) mac (
@@ -80,9 +84,6 @@ module dense_layer #(
 
     weight_rom #(.DATA_WIDTH(DATA_WIDTH), .DEPTH(N_IN*N_OUT), .INIT_FILE(W_FILE)) w_rom (
         .clk(clk), .addr(w_addr), .data(w_data));
-
-    weight_rom #(.DATA_WIDTH(DATA_WIDTH), .DEPTH(N_IN), .INIT_FILE(X_FILE)) x_rom (
-        .clk(clk), .addr(i), .data(x_data));
 
     weight_rom #(.DATA_WIDTH(ACC_WIDTH), .DEPTH(N_OUT), .INIT_FILE(B_FILE)) b_rom (
         .clk(clk), .addr(n), .data(b_data));

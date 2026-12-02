@@ -53,10 +53,17 @@ module layer_selftest #(
     logic              valid, done;
     logic [5:0]        neuroIDX;
     logic signed [31:0] result;
+    logic [11:0]       x_addr;      // 2304 inputs need 12 address bits
+    logic signed [7:0] x_data;
 
-    dense_layer #(.W_FILE(W_FILE), .X_FILE(X_FILE), .B_FILE(B_FILE)) layer (
-        .clk(clk), .rst_n(rst_n), .start(go),
-        .valid(valid), .neuroIDX(neuroIDX), .result(result), .done(done));
+    dense_layer #(.W_FILE(W_FILE), .B_FILE(B_FILE)) layer (
+        .clk(clk), .rst_n(rst_n), .start(go), .x_data(x_data),
+        .x_addr(x_addr), .valid(valid), .neuroIDX(neuroIDX), .result(result), .done(done));
+
+    // The input image. dense_layer reads it one word per cycle through x_addr,
+    // and the ROM answers one cycle later, which is what dense_layer expects.
+    weight_rom #(.DATA_WIDTH(8), .DEPTH(2304), .INIT_FILE(X_FILE)) x_rom (
+        .clk(clk), .addr(x_addr), .data(x_data));
 
     // 3. Golden results, one 32-bit word per neuron.
     // Addressed by neuroIDX, which stays the same for the whole neuron, so the

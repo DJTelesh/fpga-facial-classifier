@@ -13,6 +13,8 @@ module tb_dense_layer;
     logic                       clk;
     logic                       rst_n;
     logic                       start;
+    logic signed [DW-1:0]       x_data;
+    logic [$clog2(N_IN)-1:0]    x_addr;
     logic                       valid;
     logic [$clog2(N_OUT)-1:0]   neuroIDX;
     logic signed [AW-1:0]       result;
@@ -31,10 +33,20 @@ module tb_dense_layer;
         .clk      (clk),
         .rst_n    (rst_n),
         .start    (start),
+        .x_data   (x_data),
+        .x_addr   (x_addr),
         .valid    (valid),
         .neuroIDX (neuroIDX),
         .result   (result),
         .done     (done)
+    );
+
+    // the input image, now outside dense_layer: x_data is the word at x_addr
+    // one cycle later, as dense_layer expects
+    weight_rom #(.DATA_WIDTH(DW), .DEPTH(N_IN), .INIT_FILE("test_vectors/img0_x.hex")) x_rom (
+        .clk  (clk),
+        .addr (x_addr),
+        .data (x_data)
     );
 
     // Every task drives inputs on the negedge, so the FSM captures them on the
