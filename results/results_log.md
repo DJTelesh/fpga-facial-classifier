@@ -107,3 +107,29 @@ One entry per measurement. Newest at the bottom. Never edit an old entry; add a 
   0/64, so the test catches the ROM-latency misalignment.
 - Caveats: simulation only, int8 only, one image (img0 baked into the x ROM), layer 1
   only, one MAC lane. Not synthesized.
+
+
+## 2026-12-01 — dense_layer, Quartus full compile
+- Config: dense_layer (FSM + 3 ROMs + 1 MAC), NUM_MACS=1, DATA_WIDTH=8, ACC_WIDTH=32, same
+  RTL as the simulation entry above plus W_FILE/X_FILE/B_FILE overrides. Device
+  5CSEMA5F31C6. Quartus Prime Lite 18.1.0 Build 625. Top-level = dense_layer (standalone,
+  not the board top). SDC: hw/quartus/dense_layer.sdc, create_clock -period 20.000
+  (50 MHz). Commit: 829c0d9
+- Analysis & Synthesis: 1,198,080 block memory bits; 1 DSP block; 43 pins
+- Fitter: 148 M10K blocks of 397 (37%); 1 DSP; ALMs TODO; registers TODO
+- M10K breakdown (Fitter → RAM Summary): weights TODO, input TODO
+- Bias ROM (64 × 32 = 2,048 bits) NOT inferred as block RAM; built in logic.
+- Timing, Slow 1100mV 85C corner: Fmax 74.05 MHz → timing met at 50 MHz
+  (critical path ≈ 13.5 ns, slack ≈ 6.5 ns at the target)
+- Critical path: from TODO to TODO
+- Synthesis time: ~3–4 min
+- Reading: 50 MHz is met, so the simulated 147,648 cycles hold on this device:
+  2.95 ms per layer-1 pass (~339/s).
+- Notes:
+  - Block memory bits = W1 1,179,648 + x 18,432; the bias ROM is not in that count.
+  - 148 not 116 M10K: blocks are natively 1K × 10 bits, so 8-bit weights use 8 of 10
+    bits per block → 147,456 / 1,024 = 144 blocks for weights alone.
+  - Unconstrained I/O (2 in, 40 out) = the standalone module's ports; expected.
+  - ESTIMATE, not measured: 16-bit weights → 512 × 20 layout → ~288 M10K for weights
+    alone (~73% of 397).
+- Raw reports: TODO copy into results/2026-12-01_dense_layer_quartus/
