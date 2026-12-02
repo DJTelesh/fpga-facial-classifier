@@ -116,8 +116,8 @@ One entry per measurement. Newest at the bottom. Never edit an old entry; add a 
   not the board top). SDC: hw/quartus/dense_layer.sdc, create_clock -period 20.000
   (50 MHz). Commit: 829c0d9
 - Analysis & Synthesis: 1,198,080 block memory bits; 1 DSP block; 43 pins
-- Fitter: 148 M10K blocks of 397 (37%); 1 DSP; ALMs TODO; registers TODO
-- M10K breakdown (Fitter → RAM Summary): weights TODO, input TODO
+- Fitter: 148 M10K blocks of 397 (37%); 1 DSP; 119 ALMs; 98 registers
+- M10K breakdown (Fitter → RAM Summary): weights 144, input 4
 - Bias ROM (64 × 32 = 2,048 bits) NOT inferred as block RAM; built in logic.
 - Timing, Slow 1100mV 85C corner: Fmax 74.05 MHz → timing met at 50 MHz
   (critical path ≈ 13.5 ns, slack ≈ 6.5 ns at the target)
@@ -132,4 +132,23 @@ One entry per measurement. Newest at the bottom. Never edit an old entry; add a 
   - Unconstrained I/O (2 in, 40 out) = the standalone module's ports; expected.
   - ESTIMATE, not measured: 16-bit weights → 512 × 20 layout → ~288 M10K for weights
     alone (~73% of 397).
-- Raw reports: TODO copy into results/2026-12-01_dense_layer_quartus/
+- Raw reports: results/2026-12-01_dense_layer_macs1_int8/ (commit 928e30d)
+
+## 2026-12-01 — layer_selftest ON HARDWARE (DE1-SoC)
+- Config: layer_selftest (dense_layer + golden-result ROM + on-chip checker),
+  NUM_MACS=1, DATA_WIDTH=8, ACC_WIDTH=32. Device 5CSEMA5F31C6, Quartus 18.1 Lite.
+  Commit: 4e49519 (RTL from e07c0e3; qsf with layer_selftest as top level)
+- Pins: copied from DE1_SoC_Computer.qsf (5760 template). SDC: layer_selftest.sdc,
+  CLOCK_50, 20 ns.
+- Resources: 202 ALMs, 187 registers, 57 pins, 1 DSP. M10K: TODO from fitter report
+- Timing: Fmax 72.1 MHz at Slow 1100mV 85C; Unconstrained Clocks = 0. Met at 50 MHz.
+- RESULT: PASS. 64/64 layer-1 accumulators bit-exact vs infer_int() on x_val[0]
+- Measured on hardware: HEX = 0x0240C0 = 147,648 cycles start->done, counted on chip
+  (matches tb_dense_layer and tb_layer_selftest exactly) = 2.95 ms at 50 MHz
+- Negative control, on hardware: separate compile with E_FILE = img1_acc1.hex (wrong
+  answer key) -> FAIL, 64/64 mismatches (LEDR[9:3] = 1000000). Checker confirmed able
+  to fail. That E_FILE override is not in the committed qsf.
+- Reading: the wrapper adds 83 ALMs and 89 registers over standalone dense_layer
+  (119 / 98), and Fmax drops from 74.05 to 72.1 MHz; still met at 50 MHz.
+- Caveats: one image, layer 1 only, int8 only, one MAC lane. No raw reports in the repo
+  for this compile yet.
