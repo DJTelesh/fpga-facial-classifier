@@ -61,6 +61,11 @@ def main():
         write_hex(out / f"img{k}_acc2.hex", mid["acc2"][k], fmt.acc_width)   # 3 sums
         write_hex(out / f"img{k}_pred.hex", pred[k],        8)               # class 0..2
 
+    # All images in one file, for a single image ROM on the board: image k starts
+    # on line k*2304. And the golden class of each image, one per line.
+    write_hex(out / "imgs_x.hex",    mid["x_q"], fmt.bits)
+    write_hex(out / "imgs_pred.hex", pred,       8)
+
     # Sanity check one neuron by hand, independently of infer_int's internals.
     n = 0
     by_hand = int(q["b1_q"][n]) + int(np.dot(q["w1_q"][n].astype(np.int64),
