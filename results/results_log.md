@@ -215,3 +215,60 @@ One entry per measurement. Newest at the bottom. Never edit an old entry; add a 
 - Caveats: 4 images, int8 only, one MAC per layer. No negative control yet on this
   build (LEDR2 / FAIL not seen lit); the layer_selftest negative control does not cover
   pred. Cycle count not yet recorded from the board.
+
+## 2026-12-02 — 5 V supply for the camera, located on GPIO0 with an oscilloscope
+- Goal: power the FPV camera for the video_probe test from the DE1-SoC itself, which
+  needs a 5 V pin on the board.
+- Problem: could not find documentation saying which header pin carries 5 V.
+- Method: probed the GPIO0 header pins with an oscilloscope.
+- RESULT: 4.92 V average on GPIO0, the pin six down from the top left of the header.
+- Cross-check (from the DE1-SoC user manual's 40-pin header pinout, not measured):
+  header pin 11 is VCC5 and pin 12 is GND. Pin 11 is the 6th pin of the odd-numbered
+  row, so this matches if pin 1 is the top-left pin as the board was held.
+- Caveats: whether the camera was connected during the measurement, and which point
+  was used as ground, were not recorded. The neighbouring header pins are 3.3 V FPGA
+  I/O, so a 5 V short onto them can damage the FPGA.
+
+## 2026-12-02 — video_vga ON HARDWARE (DE1-SoC): live camera picture on VGA
+- Config: video_vga = video_probe (ADV7180 reset, I2C configuration from the Intel UP
+  auto-init table, LED/HEX diagnostics) + bt656_rx + frame_writer + frame_ram + vga_out.
+  - frame_writer: 320 × 240 grayscale. Luma samples 40–679 of 720, each stored pixel the
+    mean of two neighbouring samples. 240 rows centred in the field, offset set from the
+    previous field's active-line count (PAL 24, NTSC 0). Both fields write the same rows.
+  - frame_ram: 76,800 × 8, written on TD_CLK27, read on CLOCK_50 (no double buffering).
+  - vga_out: 640 × 480 at 60 Hz, 25.000 MHz pixel step from CLOCK_50 (no PLL), each
+    stored pixel drawn 2 × 2. SW9 = colour bars instead of the camera.
+  - Device 5CSEMA5F31C6, Quartus Prime Lite 23.1std.0 Build 991. SDC video_vga.sdc
+    (CLOCK_50 20 ns, TD_CLK27 37.037 ns, asynchronous groups). Commit: the one that adds
+    this entry.
+- Camera: FPV camera, composite into VIDEO IN.
+- Simulation (tb_video_vga, generated BT.656 stream, PAL and NTSC, both PASS):
+  - Frame buffer writes over 2 fields: 153,600 (2 × 320 × 240).
+  - Stored pixels vs expected: 0 of 76,800 mismatched.
+  - One full VGA frame checked at every DAC sample (420,001 samples: HS, VS, BLANK_N,
+    SYNC_N, R, G, B) against the timing written out in the testbench: 0 mismatches with
+    the camera picture, 0 with the colour bars.
+  - Negative controls: averaging removed → 76,800 stored-pixel mismatches; HS width 95
+    instead of 96 → 525 mismatches per frame (one per line). Both caught.
+- RESULT (board): SW9 up shows the colour bars; SW9 down shows the live camera picture
+  in grayscale on the VGA monitor.
+- Resources (Fitter): 455 ALMs, 677 registers, 108 pins, 76 M10K of 397 (19%),
+  614,400 block memory bits, 0 DSP, 0 PLL. The frame buffer was inferred as one
+  dual-clock altsyncram.
+- Timing: Fmax CLOCK_50 106.56 MHz, TD_CLK27 165.18 MHz (Slow 1100mV 85C). Worst setup
+  slack 10.616 ns (CLOCK_50), 30.983 ns (TD_CLK27); worst hold slack 0.133 ns.
+  Unconstrained clocks 0.
+- Warnings: 31, no critical warnings. Kinds: truncation (10230) and a dangling port comma
+  (10238) in the unmodified Intel UP files; pins stuck at a constant (13024: HEX4 blank,
+  VGA_SYNC_N = 0, HEX3 segment b, since the thousands digit is only 0–2); 9 unused inputs
+  (21074: KEY[3:1], SW[8:3]); undefined read-during-write on the dual-clock frame buffer
+  (276027, expected: reads and writes are unsynchronised by design); incomplete I/O
+  assignments (15714); LogicLock licence (292013); processor-count notes (18236).
+- Compile time: total 1:37 (Fitter 1:21).
+- Raw reports: results/2026-12-02_video_vga/
+- Caveats: pass/fail by eye, no picture quality measured. Not recorded: video standard
+  (PAL/NTSC), camera supply, the HEX readouts and the LED states. Luma is shown as
+  received (16–235), so black is dark grey. 640 of 720 samples and 240 of the field's
+  lines are shown, with no aspect correction. A displayed frame can mix two fields
+  (tearing). The pixel clock is 25.000 MHz, not the standard 25.175 MHz; this monitor
+  accepted it.

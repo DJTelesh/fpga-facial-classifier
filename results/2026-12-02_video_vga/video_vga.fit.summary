@@ -1,0 +1,20 @@
+Fitter Status : Successful - Wed Dec  2 05:47:33 2026
+Quartus Prime Version : 23.1std.0 Build 991 11/28/2023 SC Lite Edition
+Revision Name : video_vga
+Top-level Entity Name : video_vga
+Family : Cyclone V
+Device : 5CSEMA5F31C6
+Timing Models : Final
+Logic utilization (in ALMs) : 455 / 32,070 ( 1 % )
+Total registers : 677
+Total pins : 108 / 457 ( 24 % )
+Total virtual pins : 0
+Total block memory bits : 614,400 / 4,065,280 ( 15 % )
+Total RAM Blocks : 76 / 397 ( 19 % )
+Total DSP Blocks : 0 / 87 ( 0 % )
+Total HSSI RX PCSs : 0
+Total HSSI PMA RX Deserializers : 0
+Total HSSI TX PCSs : 0
+Total HSSI PMA TX Serializers : 0
+Total PLLs : 0 / 6 ( 0 % )
+Total DLLs : 0 / 4 ( 0 % )
