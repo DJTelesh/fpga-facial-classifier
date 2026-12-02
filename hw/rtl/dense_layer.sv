@@ -5,7 +5,10 @@ module dense_layer #(
     DATA_WIDTH = 8,
     ACC_WIDTH  = 32,
     N_IN       = 2304,
-    N_OUT      = 64
+    N_OUT      = 64,
+    W_FILE     = "test_vectors/w1.hex",
+    X_FILE     = "test_vectors/img0_x.hex",
+    B_FILE     = "test_vectors/b1.hex"
 ) (
     input  logic                        clk,
     input  logic                        rst_n,
@@ -75,13 +78,13 @@ module dense_layer #(
         .acc(result)
     );
 
-    weight_rom #(.DATA_WIDTH(DATA_WIDTH), .DEPTH(N_IN*N_OUT), .INIT_FILE("test_vectors/w1.hex")) w_rom (
+    weight_rom #(.DATA_WIDTH(DATA_WIDTH), .DEPTH(N_IN*N_OUT), .INIT_FILE(W_FILE)) w_rom (
         .clk(clk), .addr(w_addr), .data(w_data));
 
-    weight_rom #(.DATA_WIDTH(DATA_WIDTH), .DEPTH(N_IN), .INIT_FILE("test_vectors/img0_x.hex")) x_rom (
+    weight_rom #(.DATA_WIDTH(DATA_WIDTH), .DEPTH(N_IN), .INIT_FILE(X_FILE)) x_rom (
         .clk(clk), .addr(i), .data(x_data));
 
-    weight_rom #(.DATA_WIDTH(ACC_WIDTH), .DEPTH(N_OUT), .INIT_FILE("test_vectors/b1.hex")) b_rom (
+    weight_rom #(.DATA_WIDTH(ACC_WIDTH), .DEPTH(N_OUT), .INIT_FILE(B_FILE)) b_rom (
         .clk(clk), .addr(n), .data(b_data));
 
     always_comb begin
