@@ -5,3 +5,5 @@ int weight sha256   : f1c6b8841e66e8dcac6067a555d03d4c64da9caec6737564c05c4f52ca
 DATA_WIDTH          : 8
 ACC_WIDTH           : 32
 images              : x_val[0:4]
+M1                  : 30446
+S1                  : 28
