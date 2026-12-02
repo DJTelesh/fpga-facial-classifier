@@ -38,7 +38,7 @@ One entry per measurement. Newest at the bottom. Never edit an old entry; add a 
 - Config: arithmetic contract v2, `quantize.py --sweep`. Float weights
   weights/fer3_float.npz (train.py, seed 0, best-val epoch). Per-tensor symmetric weight
   scales, s_h calibrated on the train max. For b < 8 the input is the top b bits of the
-  pixel (truncation). ACC_WIDTH 32 for b ≤ 8, 48 above. Commit: 4a3f8ed
+  pixel (truncation). ACC_WIDTH 32 for b ≤ 8, 48 above. Commit: 39a0422
 - Result:
 
   | bits | val acc | test acc | val agree | test agree |
@@ -66,7 +66,7 @@ One entry per measurement. Newest at the bottom. Never edit an old entry; add a 
 - Config: hw/rtl/mac_unit.sv identical for both widths (DATA_WIDTH/ACC_WIDTH = 8/32 and
   16/48, set with `iverilog -P` overrides on tb_mac_unit.sv). Icarus Verilog 14.0 (devel),
   OSS CAD Suite 2026-11-19. Vectors: test_vectors/ (int8, weights sha256 f1c6b884…) and
-  test_vectors/int16/ (int16, weights sha256 5e3b3d0c…). Commit: 4a3f8ed
+  test_vectors/int16/ (int16, weights sha256 5e3b3d0c…). Commit: 39a0422
 - Input: x_val[0:4]
 - Result: 256/256 layer-1 accumulators bit-exact against infer_int() at BOTH widths.
   Directed tests 5/5 at both widths.
@@ -79,7 +79,7 @@ One entry per measurement. Newest at the bottom. Never edit an old entry; add a 
 ## 2026-11-30 — Weight ROM read latency, DATA_WIDTH 8 and 16
 - Config: hw/rtl/weight_rom.sv, DEPTH 147,456 (all of W1), INIT_FILE = test_vectors/w1.hex
   (int8, sha256 f851c17d…) and test_vectors/int16/w1.hex (int16, sha256 918d39f5…), set
-  with `iverilog -P` override on tb_weight_rom.sv. Icarus Verilog 13.0. Commit: 7d328f9
+  with `iverilog -P` override on tb_weight_rom.sv. Icarus Verilog 13.0. Commit: 7cac93c
 - Input: addr parked on word 147,455, then addresses 0–3 back to back (one per clock),
   then one idle cycle. Checked on each negedge right after addr changes.
 - Result: 6/6 PASS at BOTH widths. Every word appears on data exactly one cycle after its
@@ -88,14 +88,14 @@ One entry per measurement. Newest at the bottom. Never edit an old entry; add a 
 - Reading: the FSM must issue a weight address one cycle before the MAC consumes that
   weight (en=1 with w = data).
 - Caveats: simulation only, 5 of 147,456 addresses read. M10K inference was checked in
-  Quartus only at int8 (4a3f8ed: 1,179,648 block memory bits); int16 not synthesized.
+  Quartus only at int8 (39a0422: 1,179,648 block memory bits); int16 not synthesized.
 
 
 ## 2026-12-01 — dense_layer FSM, layer 1 vs golden model and latency (SIMULATED)
 - Config: hw/rtl/dense_layer.sv (FSM + one mac_unit + weight_rom for W1, x and b1),
   DATA_WIDTH=8, ACC_WIDTH=32, N_IN 2304, N_OUT 64. ROM files hardcoded to test_vectors/
   (int8): w1.hex sha256 f851c17d…, b1.hex 50fe7a16…, img0_x.hex 8c7ad1e6…,
-  img0_acc1.hex 16c4fdde…. tb_dense_layer.sv, Icarus Verilog 13.0. Commit: 6fe8d7b
+  img0_acc1.hex 16c4fdde…. tb_dense_layer.sv, Icarus Verilog 13.0. Commit: b8a5c2b
 - Input: x_val[0] (img0), one start pulse after reset.
 - Result: 64/64 layer-1 accumulators bit-exact against infer_int(), neuroIDX in order
   0–63, one valid pulse per neuron, done asserted.
@@ -114,7 +114,7 @@ One entry per measurement. Newest at the bottom. Never edit an old entry; add a 
   RTL as the simulation entry above plus W_FILE/X_FILE/B_FILE overrides. Device
   5CSEMA5F31C6. Quartus Prime Lite 18.1.0 Build 625. Top-level = dense_layer (standalone,
   not the board top). SDC: hw/quartus/dense_layer.sdc, create_clock -period 20.000
-  (50 MHz). Commit: 829c0d9
+  (50 MHz). Commit: a62a9c6
 - Analysis & Synthesis: 1,198,080 block memory bits; 1 DSP block; 43 pins
 - Fitter: 148 M10K blocks of 397 (37%); 1 DSP; 119 ALMs; 98 registers
 - M10K breakdown (Fitter → RAM Summary): weights 144, input 4
@@ -132,12 +132,12 @@ One entry per measurement. Newest at the bottom. Never edit an old entry; add a 
   - Unconstrained I/O (2 in, 40 out) = the standalone module's ports; expected.
   - ESTIMATE, not measured: 16-bit weights → 512 × 20 layout → ~288 M10K for weights
     alone (~73% of 397).
-- Raw reports: results/2026-12-01_dense_layer_macs1_int8/ (commit 928e30d)
+- Raw reports: results/2026-12-01_dense_layer_macs1_int8/ (commit f65845a)
 
 ## 2026-12-01 — layer_selftest ON HARDWARE (DE1-SoC)
 - Config: layer_selftest (dense_layer + golden-result ROM + on-chip checker),
   NUM_MACS=1, DATA_WIDTH=8, ACC_WIDTH=32. Device 5CSEMA5F31C6, Quartus 18.1 Lite.
-  Commit: 4e49519 (RTL from e07c0e3; qsf with layer_selftest as top level)
+  Commit: f60c3ee (RTL from cb5b27e; qsf with layer_selftest as top level)
 - Pins: copied from DE1_SoC_Computer.qsf (5760 template). SDC: layer_selftest.sdc,
   CLOCK_50, 20 ns.
 - Resources: 202 ALMs, 187 registers, 57 pins, 1 DSP. M10K: TODO from fitter report
@@ -158,8 +158,8 @@ One entry per measurement. Newest at the bottom. Never edit an old entry; add a 
   (ram, 64 x 8) -> dense_layer (64->3) -> argmax. One MAC per layer (two dense_layer
   instances), DATA_WIDTH=8, ACC_WIDTH=32. M1 30446, S1 28 from
   test_vectors/quant_params.svh. Vectors: test_vectors/ (int8, weights sha256
-  f1c6b884…), from gen_vectors.py at 4defd84. tb_network.sv, Icarus Verilog 13.0.
-  Commit: 5f75168
+  f1c6b884…), from gen_vectors.py at 2bb478b. tb_network.sv, Icarus Verilog 13.0.
+  Commit: 6369a11
 - Input: x_val[0:4] (img0–img3), one run per image, reset before each. The testbench
   swaps the image by reloading the image ROM (simulation only).
 - Stages checked, every value as it appears, bit-exact vs infer_int():
@@ -184,7 +184,7 @@ One entry per measurement. Newest at the bottom. Never edit an old entry; add a 
   ROM (imgs_x.hex, image k at word k*2304) + golden-class ROM (imgs_pred.hex) + on-chip
   checker. NUM_MACS=1 per layer, DATA_WIDTH=8, ACC_WIDTH=32, M1 30446, S1 28. Device
   5CSEMA5F31C6, Quartus Prime Lite 18.1.0 Build 625. SDC: layer_selftest.sdc (CLOCK_50,
-  20 ns). Commit: c0c1da5 (RTL from 0452706; qsf with network_selftest as top level and
+  20 ns). Commit: adbb091 (RTL from dfe6014; qsf with network_selftest as top level and
   SW[9:0] pins)
 - Vectors (sha256 of the committed files): w1 f851c17d…, b1 50fe7a16…, w2 9d6e2b0a…,
   b2 32dd5f0a…, imgs_x a2e28de9…, imgs_pred c890e268…, quant_params.svh bbc3a686…
