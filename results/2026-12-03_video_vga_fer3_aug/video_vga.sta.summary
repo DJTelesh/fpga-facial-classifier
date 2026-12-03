@@ -1,0 +1,101 @@
+------------------------------------------------------------
+Timing Analyzer Summary
+------------------------------------------------------------
+
+Type  : Slow 1100mV 85C Model Setup 'CLOCK_50'
+Slack : 6.577
+TNS   : 0.000
+
+Type  : Slow 1100mV 85C Model Setup 'TD_CLK27'
+Slack : 21.119
+TNS   : 0.000
+
+Type  : Slow 1100mV 85C Model Hold 'TD_CLK27'
+Slack : 0.240
+TNS   : 0.000
+
+Type  : Slow 1100mV 85C Model Hold 'CLOCK_50'
+Slack : 0.310
+TNS   : 0.000
+
+Type  : Slow 1100mV 85C Model Minimum Pulse Width 'CLOCK_50'
+Slack : 8.877
+TNS   : 0.000
+
+Type  : Slow 1100mV 85C Model Minimum Pulse Width 'TD_CLK27'
+Slack : 17.433
+TNS   : 0.000
+
+Type  : Slow 1100mV 0C Model Setup 'CLOCK_50'
+Slack : 6.620
+TNS   : 0.000
+
+Type  : Slow 1100mV 0C Model Setup 'TD_CLK27'
+Slack : 21.257
+TNS   : 0.000
+
+Type  : Slow 1100mV 0C Model Hold 'TD_CLK27'
+Slack : 0.227
+TNS   : 0.000
+
+Type  : Slow 1100mV 0C Model Hold 'CLOCK_50'
+Slack : 0.293
+TNS   : 0.000
+
+Type  : Slow 1100mV 0C Model Minimum Pulse Width 'CLOCK_50'
+Slack : 8.908
+TNS   : 0.000
+
+Type  : Slow 1100mV 0C Model Minimum Pulse Width 'TD_CLK27'
+Slack : 17.468
+TNS   : 0.000
+
+Type  : Fast 1100mV 85C Model Setup 'CLOCK_50'
+Slack : 11.662
+TNS   : 0.000
+
+Type  : Fast 1100mV 85C Model Setup 'TD_CLK27'
+Slack : 27.380
+TNS   : 0.000
+
+Type  : Fast 1100mV 85C Model Hold 'TD_CLK27'
+Slack : 0.143
+TNS   : 0.000
+
+Type  : Fast 1100mV 85C Model Hold 'CLOCK_50'
+Slack : 0.176
+TNS   : 0.000
+
+Type  : Fast 1100mV 85C Model Minimum Pulse Width 'CLOCK_50'
+Slack : 8.477
+TNS   : 0.000
+
+Type  : Fast 1100mV 85C Model Minimum Pulse Width 'TD_CLK27'
+Slack : 17.022
+TNS   : 0.000
+
+Type  : Fast 1100mV 0C Model Setup 'CLOCK_50'
+Slack : 12.379
+TNS   : 0.000
+
+Type  : Fast 1100mV 0C Model Setup 'TD_CLK27'
+Slack : 28.286
+TNS   : 0.000
+
+Type  : Fast 1100mV 0C Model Hold 'TD_CLK27'
+Slack : 0.132
+TNS   : 0.000
+
+Type  : Fast 1100mV 0C Model Hold 'CLOCK_50'
+Slack : 0.167
+TNS   : 0.000
+
+Type  : Fast 1100mV 0C Model Minimum Pulse Width 'CLOCK_50'
+Slack : 8.433
+TNS   : 0.000
+
+Type  : Fast 1100mV 0C Model Minimum Pulse Width 'TD_CLK27'
+Slack : 16.975
+TNS   : 0.000
+
+------------------------------------------------------------

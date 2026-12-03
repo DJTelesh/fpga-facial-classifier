@@ -10,9 +10,11 @@ Changing anything in this document changes the contract. Invalidate and regenera
 every file keyed to it (weights, test vectors, measured results), and record the change
 in section 9.
 
-**Status:** v2, parameterized by `DATA_WIDTH` (written `b` below). The hardware
-configurations are **b = 8** (baseline) and **b = 16**. Widths 2–7 and 12 exist only in
-the golden model, for the accuracy curve. `quantize.py --bits b` builds any of them.
+**Status:** v3. Sections 1–9 define the dense network (2304 → 64 → 3), parameterized by
+`DATA_WIDTH` (written `b` below). Its hardware configurations are **b = 8** (baseline)
+and **b = 16**. Widths 2–7 and 12 exist only in the golden model, for the accuracy
+curve. `quantize.py --bits b` builds any of them. Section 10 defines a second network,
+**CNN-C** (three 3x3 convolution layers in front of the dense layers), at b = 8 only.
 
 ---
 
@@ -248,3 +250,140 @@ Change log:
 |---------|--------|
 | v1      | Initial contract: int8 weights/activations, int32 accumulate, single-multiplier requantize, lowest-index tie-break. |
 | v2      | Parameterized by `DATA_WIDTH` b (2–16): `W_MAX`, `ACC_WIDTH` (32 / 48), bias limit and input shift derived from b; int16 added as a hardware configuration. **b = 8 is bit-identical to v1** (same weight hash, same vectors), so nothing keyed to v1 is invalidated. |
+| v3      | Section 10 added: the CNN-C network (int8). Sections 1–9 are unchanged, so nothing keyed to v2 is invalidated. The dense network can also be loaded with other weights trained for the same topology (section 10.7). |
+
+## 10. CNN-C (int8)
+
+A second network for the same task, sharing sections 1, 3, 4, 6 and 7 at b = 8. A
+3x3 filter is applied at every position of the image, so a face that moves gives moved
+features instead of a different input. That is why CNN-C is much less sensitive to
+where the face sits in the box than the dense network (results log, 2026-12-03).
+
+### 10.1 Topology
+
+```
+1 x 48 x 48  ->  conv1 3x3, 8 filters,  ReLU, 2x2 max-pool  ->   8 x 24 x 24
+             ->  conv2 3x3, 16 filters, ReLU, 2x2 max-pool  ->  16 x 12 x 12
+             ->  conv3 3x3, 32 filters, ReLU, 2x2 max-pool  ->  32 x  6 x  6  (1152 values)
+             ->  fc1 Dense(64) + ReLU  ->  fc2 Dense(3)  ->  argmax
+```
+
+| Layer | Input        | Weights          | Count  | Biases | Conv sums | MACs      |
+|-------|--------------|------------------|--------|--------|-----------|-----------|
+| c1    | 1 x 48 x 48  | 8 x 1 x 3 x 3    | 72     | 8      | 8 x 48 x 48 = 18,432 | 165,888 |
+| c2    | 8 x 24 x 24  | 16 x 8 x 3 x 3   | 1,152  | 16     | 16 x 24 x 24 = 9,216 | 663,552 |
+| c3    | 16 x 12 x 12 | 32 x 16 x 3 x 3  | 4,608  | 32     | 32 x 12 x 12 = 4,608 | 663,552 |
+| fc1   | 1152         | 64 x 1152        | 73,728 | 64     |           | 73,728    |
+| fc2   | 64           | 3 x 64           | 192    | 3      |           | 192       |
+|       |              | **total**        | 79,752 | 123    |           | 1,566,912 |
+
+Stride 1 and zero padding of 1 on every side, so a conv layer's sums have the same
+height and width as its input. Each 2x2 max-pool (stride 2) then halves them.
+
+### 10.2 Layouts
+
+These are the *logical* orders used by the weight and test-vector files. How the RTL
+spreads them over memories is a design choice, as in section 2.
+
+- **Feature maps** are channel-major: element `(c, y, x)` of a `C x H x W` map has index
+  `c*H*W + y*W + x`. The input is `1 x 48 x 48`, so its index is section 1's `48*r + c`.
+- **Conv weights:** `W[co][ci][ky][kx]` has index `((co*C_in + ci)*3 + ky)*3 + kx`.
+  `ky, kx = 0, 1, 2` mean input row `y-1, y, y+1` and column `x-1, x, x+1`.
+- **fc1 weights:** `W4[n][i]` has index `n*1152 + i`, where `i` is the index of the c3
+  output map. fc1 therefore reads the c3 output in the order it is stored.
+- **fc2 weights:** `W5[k][j]` has index `k*64 + j`.
+- **Biases:** one per output channel or neuron, int32.
+
+### 10.3 Conv layer arithmetic
+
+For conv layer k (input map `a`, `C_in` channels, weights `W`, biases `B`):
+
+```
+acc[co, y, x] = B[co] + sum over ci, ky, kx of  W[co, ci, ky, kx] * a[ci, y+ky-1, x+kx-1]
+                        (a term whose input position is outside the map is 0)
+p[co, Y, X]   = max( acc[co, 2Y, 2X],   acc[co, 2Y, 2X+1],
+                     acc[co, 2Y+1, 2X], acc[co, 2Y+1, 2X+1] )
+out[co, Y, X] = clamp( (p * Mk + 2^(Sk-1)) >> Sk , 0, 127 )
+```
+
+- **Input of c1** is `x_q = pixel - 128` (section 3). Zero padding there therefore
+  means a mid-grey border (pixel 128), not black. For c2 and c3 the inputs are the
+  previous layer's outputs (0..127), and padding is activation 0.
+- **Padding in hardware:** skipping the out-of-map terms and multiplying them by an
+  input of 0 give the same sum. Either is allowed.
+- **Pool before requantizing (allowed, and exact).** `clamp((v*M + 2^(S-1)) >> S, 0, 127)`
+  never decreases when `v` increases (M > 0, the shift is floor division, and clamp is
+  monotonic). Requantizing the largest of the four sums therefore gives the same value
+  as the largest of the four requantized sums. The hardware needs one requantize per
+  pooled output and no memory for the conv sums.
+- **Requantize** follows section 6 exactly, with each layer's own `Mk` and `Sk`, including
+  the `acc <= 0 -> 0` shortcut. ReLU is the lower clamp.
+- **Summation order** over `ci, ky, kx` is free (section 5's argument).
+
+### 10.4 Dense layers
+
+```
+h[n]    = clamp( ((B4[n] + sum over i of W4[n, i] * a3[i]) * M4 + 2^(S4-1)) >> S4 , 0, 127 )
+acc5[k] = B5[k] + sum over j of W5[k, j] * h[j]
+pred    = argmax(acc5)            (section 7: signed, ties go to the lowest index)
+```
+
+`a3` is the c3 output (1152 values, 10.2). fc1 is section 6 with its own `M4`, `S4`.
+fc2 has no requantization, like the dense network's layer 2.
+
+### 10.5 Accumulator bound
+
+Worst case `terms * max|input| * 127 + 2^24` (section 5's formula, bias limit included):
+
+| Layer | Terms | max abs(input) | Product term | + bias limit | Total bound   | Bits (signed) |
+|-------|-------|----------------|--------------|--------------|---------------|---------------|
+| c1    | 9     | 128            | 146,304      | 2^24         | ≤ 16,923,520  | 26            |
+| c2    | 72    | 127            | 1,161,288    | 2^24         | ≤ 17,938,504  | 26            |
+| c3    | 144   | 127            | 2,322,576    | 2^24         | ≤ 19,099,792  | 26            |
+| fc1   | 1152  | 127            | 18,580,608   | 2^24         | ≤ 35,357,824  | 27            |
+| fc2   | 64    | 127            | 1,032,256    | 2^24         | ≤ 17,809,472  | 26            |
+
+ACC_WIDTH stays 32, so overflow is structurally impossible and section 5's conclusions
+hold. The largest sums observed on the validation set are 62,633 (c1, after pooling),
+34,074 (c2), 39,116 (c3), 48,446 (fc1) and 19,917 (fc2). Requantize products are at most
+2^26 x 2^15 plus the rounding constant, so section 6's 42-bit intermediate suffices.
+
+### 10.6 Quantization
+
+Same rules as section 4. Weights are symmetric per tensor (one scale per layer). Each
+bias uses its layer's accumulator scale `s_in * s_w`. Each layer's output scale is
+`s_out = max(float output after ReLU and pooling, over the train split) / 127`, and
+`Mk / 2^Sk ~= s_in * s_w / s_out` with `Mk` in [2^14, 2^15). `s_in` of c1 is section
+3's `s_x`; every later layer's `s_in` is the previous layer's `s_out`.
+
+### 10.7 Verification and current build
+
+- **Golden model:** `infer_int_cnn()` in `sw/python/quantize_cnn.py`. It matches an
+  independent integer model written with PyTorch at every layer, on all 1,245
+  validation images. `gen_vectors_cnn.py` also checks it with plain Python ints:
+  - each conv layer at a corner (padding), at its largest output and at the last
+    position;
+  - one fc1 neuron;
+  - all fc2 sums and the argmax.
+- **Vectors:** `python sw/python/gen_vectors_cnn.py` writes `test_vectors/fer3_cnnc/`:
+  - weights, biases, and `cnn_params.svh` (each layer's `M`, `S`);
+  - for 4 validation images: the pooled sums and outputs of every layer;
+  - for image 0 only: the conv sums before pooling;
+  - `manifest.txt` with the fingerprints.
+
+  The file header lists every file.
+- **Criterion:** bit-exact, as in section 8. Comparing the pooled sums and outputs of
+  each layer locates a mismatch to one layer.
+- **Other dense-network weights.** `fer3_aug` is the same 2304 → 64 → 3 network, trained
+  with augmentation. It follows sections 1–9 unchanged.
+  `python sw/python/gen_vectors.py --name fer3_aug` writes `test_vectors/fer3_aug/`
+  (same file names as `test_vectors/`, `M1` = 16570, `S1` = 27).
+
+Current build:
+
+| Item                          | CNN-C (`fer3_cnnc`) | dense, `fer3_aug` |
+|-------------------------------|---------------------|-------------------|
+| `M`, `S`                      | c1 16406, 23; c2 29943, 23; c3 24101, 22; fc1 22756, 23 | 16570, 27 |
+| int weight data sha256        | `b3d39b8ea14d86aed846f09c9c6ea31fff0f2b78a26e02b198b092f16e209efe` | `1ccffa898373284a9eb263cfae6a2588a8402247d05b984e97a9805880e1e329` |
+| val acc, float / int (agree)  | 85.30% / 84.90% (99.04%) | 68.11% / 68.59% (99.04%) |
+| test acc, float / int (agree) | 86.46% / 86.70% (99.20%) | 69.31% / 69.55% (99.60%) |

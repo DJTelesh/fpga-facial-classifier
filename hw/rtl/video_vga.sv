@@ -30,11 +30,13 @@
 //   Face-box frame colour: blue = no result yet, green = 0 smiling, white = 1 neutral,
 //   yellow = 2 surprised
 module video_vga #(
-    // Weight and bias files, relative to the Quartus project directory (hw/quartus)
-    W1_FILE = "../../test_vectors/w1.hex",
-    B1_FILE = "../../test_vectors/b1.hex",
-    W2_FILE = "../../test_vectors/w2.hex",
-    B2_FILE = "../../test_vectors/b2.hex"
+    // Weight and bias files, relative to the Quartus project directory (hw/quartus):
+    // fer3_aug, the dense network trained on shifted / zoomed / contrast-changed faces.
+    // Its M1 / S1 come from test_vectors/fer3_aug/quant_params.svh (Quartus search path).
+    W1_FILE = "../../test_vectors/fer3_aug/w1.hex",
+    B1_FILE = "../../test_vectors/fer3_aug/b1.hex",
+    W2_FILE = "../../test_vectors/fer3_aug/w2.hex",
+    B2_FILE = "../../test_vectors/fer3_aug/b2.hex"
 )(
     input  logic       CLOCK_50,
     input  logic [3:0] KEY,

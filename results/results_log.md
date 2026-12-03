@@ -823,3 +823,70 @@ Not a measurement: the design issue met while connecting the network to the vide
   the CNN top level, the switch in video_vga, simulation, Quartus, board.
 - Caveats: validation picked the best epoch; the test set was run once per model.
   Software only.
+
+## 2026-12-03 — Phase 2 prep: CNN-C test vectors and contract section; both networks fit on the FPGA; the board's MLP switched to fer3_aug
+- Decisions for phase 2 (CNN-C next to the MLP, SW6 flips between them for a demo):
+  - The user writes conv_layer.sv and cnn.sv; Claude reviews them and prepares
+    vectors, contract and test support.
+  - The "no CNN" side is fer3_aug (trained like the CNN, so the demo differs only by
+    the conv layers), provided both networks fit on the FPGA at the same time.
+- Test vectors:
+  - gen_vectors.py --name <name>: other weights for the dense network get their own
+    folder, test_vectors/<name>/, with the same file names. The default run still
+    writes test_vectors/ unchanged (regenerated: no difference).
+  - test_vectors/fer3_aug/: M1 16570, S1 27, sha256 (int data) 1ccffa89….
+  - gen_vectors_cnn.py (new) writes test_vectors/fer3_cnnc/. The file header lists
+    every file. Contents:
+    - each layer's weights and biases, and cnn_params.svh (C1_M … FC1_S);
+    - for 4 validation images: every conv layer's pooled sums and outputs, the fc1
+      sums, h, the class sums and the class;
+    - for image 0: the conv sums before pooling.
+  - Plain-Python spot checks of infer_int_cnn pass. Each conv layer is checked at a
+    corner (padding), at its largest output and at the last position; also one fc1
+    neuron, all fc2 sums and the argmax.
+  - CNN-C classifies the 4 images 1 1 2 0, which are their labels.
+- arithmetic_contract.md v3: section 10 defines CNN-C.
+  - It covers the topology, the file layouts and the conv / pool / requantize
+    arithmetic.
+  - Pooling the raw sums then requantizing once is allowed and exact.
+  - Accumulator bounds are 26 bits for the conv layers and fc2, and 27 for fc1, so
+    ACC_WIDTH stays 32.
+  - Sections 1–9 are unchanged, so nothing keyed to v2 is invalidated.
+- Room for both networks: a Quartus fit with stand-in memories. A throwaway project
+  (not the CNN) contained:
+  - video_vga with fer3_aug;
+  - every memory CNN-C needs with 1 MAC: the weights from the real hex files, the
+    biases, a third dual-clock tile copy, the CNN's own input copy, the c1 / c2 / c3
+    outputs and h;
+  - read through running counters so that none could be optimised away.
+
+  Results:
+  - 326 / 397 M10K measured. The CNN's memories in M10K: tile copy 4, input copy 4,
+    c1 output (4608 × 8) 8, c2 weights 2, c3 weights (4608 × 8) 8, fc1 weights 72.
+  - Quartus built some RAMs from flip-flops without any message: the stand-in c2
+    output (2304), c3 output (1152), h (64) and fc2 weights (192), and in this build
+    also the MLP's h RAM and layer-2 weights (M10K in the real video_vga). At the
+    fitter's packing they add 4 + 2 + 1 + 1 + 1 + 1, so with everything in M10K: about
+    336 / 397 (85 %), about 60 blocks spare.
+  - Depths round up to the block modes: 4608 × 8 takes 8 blocks (not 5), 2304 × 8
+    takes 4, 1152 × 8 takes 2.
+  - ALMs 15,857 (49 %), inflated by about 28,000 flip-flops in those RAMs. Timing met
+    (CLOCK_50 setup slack 6.98 ns).
+  - For cnn.sv: check the Fitter RAM Summary. If registers jump to tens of thousands,
+    a RAM went to flip-flops; (* ramstyle = "M10K" *) on the memory fixes it.
+- The board's MLP switched to fer3_aug. Changed: the weight paths in video_vga.sv, the
+  include search path in video_vga.qsf (for quant_params.svh), tb_video_classify.sv
+  and check_classify.py.
+  - Simulation, tb_video_classify (PAL image 0, NTSC image 2): every check passes.
+  - check_classify: every run's class and all three class sums match infer_int
+    exactly. PAL [98, 2275, 3931], then [1254, 1007, 5091] on the aligned fields; NTSC
+    [3015, 2558, −259].
+  - Negative control: the same PAL output checked against fer3's weights fails all 3
+    runs. Runs 1–2 even give the same class (2), but different sums.
+  - Quartus: 1,275 ALMs, 230 / 397 M10K, 5 DSP. Setup slack CLOCK_50 6.577 ns,
+    TD_CLK27 21.119 ns; hold 0.310 / 0.240 ns. Reports in
+    results/2026-12-03_video_vga_fer3_aug/.
+  - Board (programmed over JTAG): "works pretty nicely" (user, first impression, not
+    counted). What remains: the face has to be close to the camera and placed
+    precisely (next entry).
+- Not done: the camera's PAL / NTSC field rate is still not read.

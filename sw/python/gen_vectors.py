@@ -3,9 +3,10 @@
 gen_vectors.py -- dump golden-model values as hex files for the SystemVerilog testbenches.
 
 Reads the integer weights and runs infer_int() on a few VALIDATION images. Never test.
-    python sw/python/gen_vectors.py              # int8  -> test_vectors/
-    python sw/python/gen_vectors.py --bits 16    # int16 -> test_vectors/int16/
-Run quantize.py with the same --bits first.
+    python sw/python/gen_vectors.py                   # fer3 int8  -> test_vectors/
+    python sw/python/gen_vectors.py --bits 16         # fer3 int16 -> test_vectors/int16/
+    python sw/python/gen_vectors.py --name fer3_aug   # fer3_aug int8 -> test_vectors/fer3_aug/
+Run quantize.py with the same --bits and --name first. (CNN-C: gen_vectors_cnn.py.)
 """
 import argparse
 import hashlib
@@ -31,16 +32,23 @@ def write_hex(path, values, bits):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--bits", type=int, default=8, help="DATA_WIDTH (default 8)")
+    ap.add_argument("--name", default="fer3", help="weights/<name>_int<bits>.npz (default fer3)")
     args = ap.parse_args()
 
     fmt = Fmt(args.bits)
     d = np.load(ROOT / "fer3.npz")
-    wpath = int_weights_path(fmt.bits)
+    wpath = int_weights_path(fmt.bits, args.name)
     q = dict(np.load(wpath))
+    assert "arch" not in q, f"{wpath.name} is a CNN: use gen_vectors_cnn.py"
     assert int(q["bits"]) == fmt.bits, f"{wpath.name} was not quantized to {fmt.bits} bits"
 
-    # int8 stays at the top level so existing testbench paths keep working.
-    out = ROOT / "test_vectors" if fmt.bits == 8 else ROOT / "test_vectors" / f"int{fmt.bits}"
+    # fer3 int8 stays at the top level so existing testbench paths keep working;
+    # other models get their own folder, with the same file names inside.
+    out = ROOT / "test_vectors"
+    if args.name != "fer3":
+        out = out / args.name
+    if fmt.bits != 8:
+        out = out / f"int{fmt.bits}"
     out.mkdir(parents=True, exist_ok=True)
 
     # Shared by every test. Row-major: W1[n][i] is on line n*2304 + i.

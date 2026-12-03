@@ -1,0 +1,18 @@
+dataset             : fer3.npz
+dataset sha256      : 1112e5950e94fc85376f96a0f73993c0a0bcb6a52e4c2276aab75434de4eded4
+weights             : weights/fer3_cnnc_int8.npz
+int weight sha256   : b3d39b8ea14d86aed846f09c9c6ea31fff0f2b78a26e02b198b092f16e209efe
+network             : CNN-C (arithmetic_contract.md section 10)
+DATA_WIDTH          : 8
+ACC_WIDTH           : 32
+images              : x_val[0:4]
+predicted classes   : 1 1 2 0
+true classes        : 1 1 2 0
+C1_M                : 16406
+C1_S                : 23
+C2_M                : 29943
+C2_S                : 23
+C3_M                : 24101
+C3_S                : 22
+FC1_M               : 22756
+FC1_S               : 23

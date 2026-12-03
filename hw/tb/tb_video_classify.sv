@@ -2,7 +2,7 @@
 // between the video path and the network (tile-ready synchroniser, start/running/done,
 // second tile RAM, pixel - 128 flip), then hands each classified tile to Python.
 //
-// The BT.656 stream draws validation image IMG (test_vectors/imgs_x.hex) into the face
+// The BT.656 stream draws validation image IMG (test_vectors/fer3_aug/imgs_x.hex) into the face
 // box: each tile pixel's 8 samples x 4 lines get luma 16 + p*219/255 (rounded), so the
 // tile the hardware builds is close to the image (the stretch back to 0-255 can be off
 // by one). Outside the box the picture is mid-grey. Three fields are sent (PAL: the
@@ -18,8 +18,8 @@
 // from inside the network). The script runs the Python golden model on each dumped
 // tile and checks the class and all three sums match exactly.
 //
-// Run from the REPO ROOT (weights are read from test_vectors/):
-//   iverilog -g2012 -I test_vectors -o tb_video_classify.vvp hw/tb/tb_video_classify.sv hw/rtl/video_vga.sv hw/rtl/video_probe.sv hw/rtl/bt656_rx.sv hw/rtl/video_stats.sv hw/rtl/av_config.sv hw/rtl/hex7seg.sv hw/ip/intel_up/*.v hw/rtl/frame_writer.sv hw/rtl/frame_ram.sv hw/rtl/tile_builder.sv hw/rtl/vga_out.sv hw/rtl/network.sv hw/rtl/dense_layer.sv hw/rtl/mac_unit.sv hw/rtl/requant.sv hw/rtl/ram.sv hw/rtl/weight_rom.sv
+// Run from the REPO ROOT (weights are read from test_vectors/fer3_aug/, as on the board):
+//   iverilog -g2012 -I test_vectors/fer3_aug -o tb_video_classify.vvp hw/tb/tb_video_classify.sv hw/rtl/video_vga.sv hw/rtl/video_probe.sv hw/rtl/bt656_rx.sv hw/rtl/video_stats.sv hw/rtl/av_config.sv hw/rtl/hex7seg.sv hw/ip/intel_up/*.v hw/rtl/frame_writer.sv hw/rtl/frame_ram.sv hw/rtl/tile_builder.sv hw/rtl/vga_out.sv hw/rtl/network.sv hw/rtl/dense_layer.sv hw/rtl/mac_unit.sv hw/rtl/requant.sv hw/rtl/ram.sv hw/rtl/weight_rom.sv
 //   vvp -n tb_video_classify.vvp +outdir=<dir>
 //   venv/Scripts/python.exe hw/tb/check_classify.py <dir>
 // Other image: -Ptb_video_classify.IMG=1 (0-3). NTSC: -Ptb_video_classify.PAL=0.
@@ -62,8 +62,8 @@ module tb_video_classify;
     pullup (FPGA_I2C_SDAT);                              // nothing answers on I2C here
 
     video_vga #(
-        .W1_FILE("test_vectors/w1.hex"), .B1_FILE("test_vectors/b1.hex"),
-        .W2_FILE("test_vectors/w2.hex"), .B2_FILE("test_vectors/b2.hex")
+        .W1_FILE("test_vectors/fer3_aug/w1.hex"), .B1_FILE("test_vectors/fer3_aug/b1.hex"),
+        .W2_FILE("test_vectors/fer3_aug/w2.hex"), .B2_FILE("test_vectors/fer3_aug/b2.hex")
     ) dut (
         .CLOCK_50(CLOCK_50), .KEY(KEY), .SW(SW), .LEDR(LEDR),
         .HEX0(HEX0), .HEX1(HEX1), .HEX2(HEX2), .HEX3(HEX3), .HEX4(HEX4), .HEX5(HEX5),
@@ -75,7 +75,7 @@ module tb_video_classify;
 
     // ---- The picture: image IMG in the face box ----
     logic [7:0] imgs [0:4 * TN * TN - 1];                // x_q = pixel - 128, 4 images
-    initial $readmemh("test_vectors/imgs_x.hex", imgs);
+    initial $readmemh("test_vectors/fer3_aug/imgs_x.hex", imgs);
 
     function automatic logic [7:0] luma(input int line, input int px);
         int r, c, p;

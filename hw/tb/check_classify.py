@@ -9,7 +9,7 @@ class, catches input errors that happen to give the same class.
 
 Reads <outdir>/runs.txt (run, hardware pred, acc2[0..2]) and <outdir>/tile_run<k>.hex
 (2304 raw pixels, the tile RAM at the end of run k). Also checks that the weight files
-the hardware loads (test_vectors/*.hex) hold the weights infer_int uses.
+the hardware loads (test_vectors/fer3_aug/*.hex) hold the weights infer_int uses.
 """
 import sys
 from pathlib import Path
@@ -17,6 +17,8 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
+NAME = "fer3_aug"                       # the weights video_vga loads
+VEC = ROOT / "test_vectors" / NAME
 sys.path.insert(0, str(ROOT / "sw" / "python"))
 from quantize import infer_int, int_weights_path   # noqa: E402  (golden model)
 
@@ -31,16 +33,16 @@ def read_hex(path):
 
 def main():
     out = Path(sys.argv[1])
-    q = dict(np.load(int_weights_path(8)))
+    q = dict(np.load(int_weights_path(8, NAME)))
 
     # The hardware ROMs are loaded from these files; they must match the npz.
     for name, key, bits in (("w1", "w1_q", 8), ("b1", "b1_q", 32),
                             ("w2", "w2_q", 8), ("b2", "b2_q", 32)):
-        hw = read_hex(ROOT / "test_vectors" / f"{name}.hex")
+        hw = read_hex(VEC / f"{name}.hex")
         ref = q[key].ravel().astype(np.int64) & ((1 << bits) - 1)
-        assert np.array_equal(hw, ref), f"test_vectors/{name}.hex does not match {key}"
+        assert np.array_equal(hw, ref), f"{VEC.relative_to(ROOT)}/{name}.hex does not match {key}"
 
-    golden = read_hex(ROOT / "test_vectors" / "imgs_pred.hex")
+    golden = read_hex(VEC / "imgs_pred.hex")
     fails = 0
     runs = [line.split() for line in (out / "runs.txt").read_text().splitlines() if line]
     for k, hw_pred, *hw_acc2 in runs:
