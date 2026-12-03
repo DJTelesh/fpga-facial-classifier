@@ -3,7 +3,8 @@
 quantize.py  --  float weights -> integer weights + bit-exact integer reference model
 
 Reads weights/fer3_float.npz (written by train.py), quantizes it to DATA_WIDTH bits, and
-writes weights/fer3_int{DATA_WIDTH}.npz. Then runs the integer model on the val and test
+writes weights/fer3_int{DATA_WIDTH}.npz (another model: --name, e.g. fer3_aug reads
+weights/fer3_aug_float.npz and writes weights/fer3_aug_int8.npz). Then runs the integer model on the val and test
 sets and compares it against the float model.
 
 infer_int() is the golden reference for the RTL. It uses only integer operations the
@@ -26,6 +27,7 @@ Usage:
     python3 quantize.py               # int8, the contracted baseline
     python3 quantize.py --bits 16     # int16 hardware configuration
     python3 quantize.py --sweep       # accuracy vs DATA_WIDTH, nothing written
+    python3 quantize.py --name fer3_aug   # the model train.py --name fer3_aug wrote
 """
 
 import argparse
@@ -36,7 +38,6 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
-FLOAT_WEIGHTS = ROOT / "weights" / "fer3_float.npz"
 
 N_IN, N_HIDDEN = 2304, 64
 M_BITS = 15          # requantize multiplier is unsigned and fits in 15 bits
@@ -93,8 +94,12 @@ class Fmt:
         return np.int32 if self.acc_width == 32 else np.int64
 
 
-def int_weights_path(bits):
-    return ROOT / "weights" / f"fer3_int{bits}.npz"
+def float_weights_path(name="fer3"):
+    return ROOT / "weights" / f"{name}_float.npz"
+
+
+def int_weights_path(bits, name="fer3"):
+    return ROOT / "weights" / f"{name}_int{bits}.npz"
 
 
 def round_half_up(v):
@@ -205,9 +210,9 @@ def save_if_changed(path, q):
     return True
 
 
-def report(d, f, fmt):
+def report(d, f, fmt, name="fer3"):
     q = quantize(f, d["x_train"], fmt)
-    path = int_weights_path(fmt.bits)
+    path = int_weights_path(fmt.bits, name)
     written = save_if_changed(path, q)
 
     print("=" * 72)
@@ -277,14 +282,16 @@ def main():
     ap.add_argument("--bits", type=int, default=8, help="DATA_WIDTH (default 8)")
     ap.add_argument("--sweep", action="store_true",
                     help="print accuracy for every width in SWEEP_BITS; writes nothing")
+    ap.add_argument("--name", default="fer3",
+                    help="model name: reads weights/<name>_float.npz (default fer3)")
     args = ap.parse_args()
 
     d = np.load(ROOT / "fer3.npz")
-    f = dict(np.load(FLOAT_WEIGHTS))
+    f = dict(np.load(float_weights_path(args.name)))
     if args.sweep:
         sweep(d, f)
     else:
-        report(d, f, Fmt(args.bits))
+        report(d, f, Fmt(args.bits), args.name)
 
 
 if __name__ == "__main__":

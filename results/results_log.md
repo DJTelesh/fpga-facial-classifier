@@ -475,3 +475,351 @@ Not a measurement: the design issue met while connecting the network to the vide
   picture) is not corrected. The shift/scale experiment was run from a scratch script
   that is not in the repo. Board not yet run with the guides; live accuracy not
   measured.
+
+## 2026-12-03 — Live classification ON HARDWARE: mostly "neutral"; diagnosis and planned fix
+- Board observation (qualitative, nothing counted yet): with a face in the box, video_vga
+  mostly shows class 1 (neutral); smiling and surprised are rarely shown, including with
+  the face guides (entry above). Camera standard (PAL/NTSC) still not recorded.
+- The hardware is not the cause: in simulation the network on the tile matches the
+  Python golden model exactly (15 of 15 runs, then 3 of 3 after the guides change),
+  including all three layer-2 sums.
+- Experiment (software): int8 golden model (infer_int) on the FER validation set (1,245
+  images, 415 per class) with camera-like changes, and on generated tiles with no face
+  (2,000 each, seed 0). "Predicted" is the share of each class the network outputs
+  (smiling / neutral / surprised).
+
+  | Input | Accuracy | Predicted (smil / neut / surp) |
+  |---|---|---|
+  | validation, aligned | 0.676 | 0.31 / 0.36 / 0.33 |
+  | shifted 8 tile px down (edge rows repeated) | 0.394 | 0.34 / 0.53 / 0.13 |
+  | shifted 8 tile px right | 0.414 | 0.42 / 0.47 / 0.11 |
+  | brightness −50 | 0.637 | 0.32 / 0.42 / 0.26 |
+  | brightness −25 | 0.663 | 0.33 / 0.38 / 0.29 |
+  | brightness +25 | 0.673 | 0.30 / 0.34 / 0.36 |
+  | brightness +50 | 0.650 | 0.27 / 0.32 / 0.41 |
+  | contrast × 0.7 (about each image's mean) | 0.671 | 0.32 / 0.34 / 0.34 |
+  | contrast × 0.5 | 0.676 | 0.32 / 0.33 / 0.35 |
+  | contrast × 0.3 | 0.656 | 0.33 / 0.32 / 0.36 |
+  | no face: uniform noise 0–255 | – | 0.51 / 0.31 / 0.18 |
+  | no face: smooth blobs (noise, Gaussian blur 3) | – | 0.55 / 0.31 / 0.14 |
+  | no face: smooth blobs (blur 8) | – | 0.45 / 0.45 / 0.10 |
+  | no face: brightness gradients | – | 0.36 / 0.52 / 0.12 |
+  | no face: flat grey 0, 40, 80, 128 | – | smiling (all four) |
+  | no face: flat grey 170, 210, 255 | – | surprised (all three) |
+
+  Blobs: rescaled to a random spread (std 10–60) and level (mean 60–200). Gradients:
+  linear ramps at a random angle, 0.5–4 levels per pixel, mean 60–200, clipped to 0–255.
+  Confusion on the aligned validation set (rows true, columns predicted, smiling /
+  neutral / surprised): smiling 268 / 103 / 44, neutral 82 / 267 / 66, surprised
+  35 / 73 / 307.
+- Findings:
+  - Neutral is the network's fallback for a face whose features are not where it
+    learned them. Shifted 8 tile pixels, neutral rises to 0.47–0.53 of the outputs and
+    surprised falls to 0.11–0.13: surprised depends on a dark open mouth at one
+    position (row 38 of the average face), so it is the first class lost. A darker
+    picture also pushes toward neutral (0.42 at −50).
+  - Contrast barely matters (0.656 at × 0.3), so a washed-out camera picture is not the
+    main problem.
+  - An empty box is not read as neutral: flat grey gives smiling (≤ 128) or surprised
+    (≥ 170), noise and blobs mostly smiling. With no face the output is arbitrary; the
+    network has no "no face" answer.
+  - Likely cause on the board: the face's position and size in the tile (with the
+    alignment loss in the 2026-12-03 alignment entry), and possibly lighting. Not
+    confirmed: the board's tile has not been captured or photographed yet.
+- Planned fix (chosen): retrain the same 2304→64→3 network on the same FER images plus
+  shifted copies of them (random translation of a few tile pixels, also small scale
+  and brightness changes), so it learns that a face slightly off-position is the same
+  expression. This is data augmentation, the standard way to give a network tolerance
+  it does not have by construction (a dense layer has no translation invariance). It
+  costs nothing in hardware: the network is unchanged and only the weight files
+  (test_vectors/w1, b1, w2, b2) change. To measure: validation accuracy aligned and
+  shifted (same tests as above), against 0.676 aligned / about 0.40 at 8 px now.
+- Option considered, not decided: a fourth class "no face". Hardware: layer 2 N_OUT 3 →
+  4 (w2 256 weights, b2 4 entries, which also removes the 127005 critical warning),
+  pred already 2 bits, a frame colour for class 3, about 70 more cycles per run.
+  Training data is the hard part (FER-2013 has no non-face images): generated tiles
+  as above, FER faces shifted far off-centre or cut off, or tiles captured from this
+  camera with nothing in the box (needs a capture path off the board for training;
+  not part of the runtime pipeline). It would fix the arbitrary output on an empty box,
+  not the neutral bias on a real face.
+- Caveats: the board observation is a first impression, not a count. The experiment
+  was run from a scratch script that is not in the repo.
+
+## 2026-12-03 — Retrained on shifted copies of the images (data augmentation): fer3_aug (software; the board still runs fer3)
+- Config: the same network (2304→64→3), data split, seed 0, Adam lr 0.001, batch 64.
+  New `train.py --augment`: every batch is replaced by a random new copy of each image,
+  shifted up to ±6 pixels on each axis (uniform, sub-pixel, bilinear), zoomed 0.85–1.15,
+  mirrored left-right half the time, brightness ±40 levels; gaps at the edges are filled
+  by repeating the border pixels (torch affine_grid + grid_sample, padding "border").
+  200 epochs; the epoch with the best clean validation accuracy is kept (epoch 192).
+  `--name` in train.py and quantize.py: the new model is weights/fer3_aug_float.npz and
+  weights/fer3_aug_int8.npz; the fer3 files are untouched.
+  `python sw/python/train.py --augment --epochs 200 --name fer3_aug`, then
+  `python sw/python/quantize.py --name fer3_aug`.
+- New script sw/python/robustness.py: the shift / zoom / brightness / contrast /
+  no-face tests of the two entries above, for any number of models side by side
+  (validation set only). `python sw/python/robustness.py fer3 fer3_aug`
+- Checks: train.py without --augment still gives weights/fer3_float.npz exactly (all
+  arrays equal). robustness.py reproduces every fer3 number in the two entries above.
+  The final fer3_aug equals the trial run of the same setting.
+- Settings tried (int8, validation only; quantized with quantize() directly, so the test
+  set was not looked at while choosing):
+
+  | Setting | aligned | shift 2 | shift 4 | shift 6 | shift 8 (mean of 4 directions) |
+  |---|---|---|---|---|---|
+  | fer3 (no augmentation) | 0.676 | 0.615 | 0.520 | 0.455 | 0.406 |
+  | ±4 px, zoom ±10 %, ±30, 60 epochs | 0.696 | 0.675 | 0.634 | 0.546 | 0.441 |
+  | same, 120 epochs | 0.697 | 0.689 | 0.650 | 0.565 | 0.459 |
+  | same, 200 epochs | 0.714 | 0.695 | 0.651 | 0.564 | 0.459 |
+  | ±6 px, zoom ±10 %, ±30, 120 epochs | 0.676 | 0.671 | 0.655 | 0.604 | 0.500 |
+  | ±6 px, zoom ±15 %, ±40, 200 epochs (chosen) | 0.688 | 0.674 | 0.656 | 0.605 | 0.523 |
+
+  Chosen for the camera: the wider setting gives up 2.6 points on perfectly aligned faces
+  against ±4 px / 200 epochs, but holds up much better 6–8 pixels off (0.605 / 0.523 vs
+  0.564 / 0.459) and keeps surprised at 0.27 of the outputs 8 pixels down (0.16 with
+  ±4 px, 0.13 for fer3). The camera never lines a face up as exactly as FER-2013.
+- Results, fer3 → fer3_aug (int8, robustness.py; output shares smil / neut / surp):
+  - Aligned 0.676 → 0.688. Confusion fer3_aug (rows true): smiling 265 / 95 / 55,
+    neutral 73 / 270 / 72, surprised 30 / 63 / 322.
+  - Shift, mean of 4 directions: 2 px 0.615 → 0.674, 4 px 0.520 → 0.656, 6 px
+    0.455 → 0.605, 8 px 0.406 → 0.523. Per direction at 4 px: 0.638–0.668 (fer3
+    0.498–0.545).
+  - The neutral fallback is gone: shifted faces keep about a third per class (4 px
+    down 0.29 / 0.36 / 0.36, fer3 0.24 / 0.49 / 0.27; 8 px down 0.42 / 0.31 / 0.27,
+    fer3 0.34 / 0.53 / 0.13).
+  - Zoom 0.8 / 0.9 / 1.1 / 1.25: 0.586 / 0.643 / 0.667 / 0.619 (fer3 0.541 / 0.617 /
+    0.647 / 0.595).
+  - Brightness −50 / −25 / +25 / +50: 0.648 / 0.681 / 0.671 / 0.657 (fer3 0.637 /
+    0.663 / 0.673 / 0.650). Still leans neutral when dark (0.47 at −50).
+  - Worse at low contrast, which was not augmented: × 0.7 / 0.5 / 0.3 → 0.680 / 0.663 /
+    0.620 (fer3 0.671 / 0.676 / 0.656); at × 0.3 neutral 0.41.
+  - No face: still arbitrary, differently: flat grey 0–80 → neutral, 128 → smiling,
+    170–255 → surprised; noise 0.73 / 0.18 / 0.09; blobs (blur 8) 0.31 / 0.56 / 0.13;
+    gradients 0.20 / 0.68 / 0.12.
+- Overfitting: fer3's kept epoch (13) has train 0.895 / val 0.675 (0.93 train by epoch
+  19); fer3_aug's kept epoch (192) has train 0.690 (clean images) / val 0.687, so the
+  gap is gone. With 64 hidden neurons the network may now be limited by its size.
+- Test set (quantize.py, run once on the final model): fer3_aug int8 0.6915 (float
+  0.6955); fer3 int8 0.6859 (float 0.6851). Int vs float agreement 0.989 (val).
+- Quantization of fer3_aug (DATA_WIDTH 8): requantize (acc1 × 21048) >> 27 (fer3:
+  30446, 28); b1_q [−44,844, 19,982], b2_q [−477, 357]; worst-case accumulator layer 1
+  54,231,040 (27 bits), layer 2 17,809,472 (26 bits), within ACC_WIDTH 32. sha256 (int
+  data) 5b6397a35f135fde0f91cff2e9447b764efe5d0af641912e8589ef5da631d62d.
+- Hardware: unchanged so far. Running fer3_aug on the board means new
+  test_vectors/{w1,b1,w2,b2}.hex and quant_params.svh (M1, S1) from gen_vectors.py,
+  re-running the testbenches and recompiling; same network, so the same latency and
+  resources.
+- Caveats: the setting was chosen on the validation set from 5 tries; differences of
+  1–2 points between them are within noise (1,245 images, standard error about 1.3
+  points), and keeping the best of 200 epochs makes the validation numbers slightly
+  optimistic. The test numbers are the unbiased ones. Software only; not run on the
+  board yet.
+
+## 2026-12-03 — Contrast added to the augmentation; fer3_aug retrained (replaces the earlier fer3_aug; the board still runs fer3)
+- Why: fer3_aug (entry above) lost 3.6 points at contrast × 0.3 (0.656 → 0.620) and
+  leaned neutral there (0.41 of outputs): contrast was not one of its random changes.
+- Change: augment() in train.py now also sets each copy's contrast, × c about the
+  image's own mean with c uniform 0.4–1.2, after the shift / zoom / mirror and before
+  the brightness change. Everything else as before (±6 px, zoom ±15 %, mirror, ±40,
+  200 epochs, seed 0). `python sw/python/train.py --augment --epochs 200 --name
+  fer3_aug` now gives this model; it replaces the earlier fer3_aug (sha256 5b6397a3…,
+  never committed).
+- Contrast ranges tried (int8, validation, seed 0):
+
+  | Contrast range | aligned | × 0.7 | × 0.5 | × 0.3 | shift 4 / 8 (mean) |
+  |---|---|---|---|---|---|
+  | fer3 (no augmentation) | 0.676 | 0.671 | 0.676 | 0.656 | 0.520 / 0.406 |
+  | none (earlier fer3_aug) | 0.688 | 0.680 | 0.663 | 0.620 | 0.656 / 0.523 |
+  | 0.6–1.2 | 0.695 | 0.692 | 0.674 | 0.644 | 0.660 / 0.507 |
+  | 0.4–1.2 (chosen) | 0.686 | 0.679 | 0.672 | 0.651 | 0.648 / 0.515 |
+  | 0.3–1.3 | 0.671 | 0.679 | 0.665 | 0.639 | 0.655 / 0.509 |
+
+- Seed check (is the contrast gain real?): both settings trained with seeds 0, 1, 2
+  (seed changed in a scratch copy of train.py only; the repo script stays at 0):
+
+  | Mean of 3 seeds (each seed) | no contrast | contrast 0.4–1.2 | change |
+  |---|---|---|---|
+  | contrast × 0.3 | 0.608 (0.620, 0.611, 0.594) | 0.648 (0.651, 0.636, 0.656) | +4.0 |
+  | neutral share at × 0.3 | 0.41, 0.42, 0.50 | 0.29, 0.37, 0.31 | |
+  | contrast × 0.5 | 0.661 | 0.671 | +1.0 |
+  | brightness −50 | 0.647 | 0.662 | +1.5 |
+  | aligned | 0.687 | 0.681 | −0.6 |
+  | shift 4 / 8 px (mean) | 0.657 / 0.516 | 0.649 / 0.506 | −0.8 / −1.0 |
+  | zoom × 0.8 | 0.574 | 0.555 | −1.9 |
+
+  - Every contrast-trained run beats every run without it at × 0.3, so the gain is
+    real; the cost is about 1 point on the other tests.
+  - Run-to-run spread from the seed alone: aligned up to 0.8 points, shift 8 px up to
+    2.2, zoom × 0.8 and contrast × 0.3 up to 2.6. Differences of 1–2 points between
+    single training runs (including the settings tables in this entry and the one
+    above) are not meaningful.
+- Final fer3_aug (kept epoch 176: train 0.687 on clean images, val 0.681), fer3 →
+  fer3_aug, int8, robustness.py:
+  - Aligned 0.676 → 0.686. Shift, mean of 4 directions: 2 px 0.615 → 0.671, 4 px
+    0.520 → 0.648, 6 px 0.455 → 0.605, 8 px 0.406 → 0.515.
+  - Zoom 0.8 / 0.9 / 1.1 / 1.25: 0.541 / 0.617 / 0.647 / 0.595 → 0.572 / 0.643 /
+    0.667 / 0.627.
+  - Brightness −50 / −25 / +25 / +50: 0.637 / 0.663 / 0.673 / 0.650 → 0.660 / 0.676 /
+    0.668 / 0.637.
+  - Contrast × 0.7 / 0.5 / 0.3: 0.671 / 0.676 / 0.656 → 0.679 / 0.672 / 0.651.
+  - No neutral fallback: neutral is 0.23–0.37 of the outputs on shifted faces (fer3 up
+    to 0.56) and 0.29 at contrast × 0.3. The model leans toward smiling instead:
+    aligned output shares 0.37 / 0.29 / 0.34 (smil / neut / surp). Confusion (rows
+    true): smiling 302 / 65 / 48, neutral 107 / 240 / 68, surprised 46 / 57 / 312.
+    Recall smiling 0.73 (fer3 0.65), neutral 0.58 (0.64), surprised 0.75 (0.74).
+  - No face: still arbitrary: flat grey 0–80 → neutral, 128–255 → smiling; noise
+    0.73 / 0.12 / 0.15; gradients 0.36 / 0.53 / 0.11.
+- Test set (quantize.py, once on this model): int8 0.6955 (float 0.6931); fer3 int8
+  0.6859; the earlier fer3_aug 0.6915.
+- Quantization (DATA_WIDTH 8): requantize (acc1 × 16570) >> 27; b1_q [−43,313, 6,388],
+  b2_q [−100, 157]; worst-case accumulators as before (27 and 26 bits, ACC_WIDTH 32);
+  int/float agreement 0.990 (val). sha256 (int data)
+  1ccffa898373284a9eb263cfae6a2588a8402247d05b984e97a9805880e1e329.
+- Hardware: unchanged so far (see the entry above for what switching involves).
+- Caveats: the contrast test uses the same change as the training (about each image's
+  mean), so it measures what the training aimed at; whether the camera's picture is
+  low in contrast has not been measured. The range was chosen on validation; test run
+  once. Software only; not run on the board yet.
+
+## 2026-12-03 — Neutral-score offset, and the MLP vs small CNN front ends (software, float; design exploration)
+- Why: fer3_aug recognises neutral only 58 % of the time (smiling 73 %, surprised 75 %).
+- 1. Offset on the neutral score (int8, validation; added to acc2 of class 1, which in
+  hardware is a change to b2 only):
+
+  | Model, neutral offset | overall | recall smil / neut / surp |
+  |---|---|---|
+  | fer3_aug, 0 | 0.686 | 0.728 / 0.578 / 0.752 |
+  | fer3_aug, +250 | 0.676 | 0.682 / 0.610 / 0.737 |
+  | fer3_aug, +500 | 0.670 | 0.643 / 0.639 / 0.728 |
+  | fer3_aug, +750 | 0.671 | 0.607 / 0.696 / 0.708 |
+  | fer3_aug, +1000 | 0.666 | 0.576 / 0.742 / 0.680 |
+  | fer3_aug, +1500 | 0.655 | 0.518 / 0.812 / 0.636 |
+  | fer3, 0 / +500 / +1000 | 0.676 / 0.676 / 0.667 | 0.646 / 0.643 / 0.740; 0.631 / 0.675 / 0.723; 0.605 / 0.696 / 0.701 |
+
+  The offset moves recall from smiling to neutral; it does not add accuracy (balanced at
+  about +500, overall 0.670). The MLP's overall 0.67–0.69 is the limit.
+- 2. Network comparison. All trained the same way: the train.py augmentation (±6 px,
+  zoom ±15 %, mirror, contrast 0.4–1.2, brightness ±40), Adam lr 0.001, batch 64, 200
+  epochs, seed 0, best epoch on clean validation. Float, validation set only (test not
+  used). 3 × 3 convolutions with zero padding (= pixel 128) and ReLU, max-pooling.
+  - mlp64: 2304 → 64 → 3 (the current network; this row reproduces the fer3_aug float
+    model exactly: val 0.6811, epoch 176)
+  - mlp128: 2304 → 128 → 3
+  - cnnA: conv 8 filters → pool 4 × 4 → 8 × 12 × 12 = 1152 → 64 → 3
+  - cnnB: conv 8 → pool 2 → conv 16 → pool 2 → 16 × 12 × 12 = 2304 → 64 → 3
+  - cnnC: conv 8 → pool 2 → conv 16 → pool 2 → conv 32 → pool 2 → 32 × 6 × 6 = 1152 →
+    64 → 3
+
+  | | mlp64 | mlp128 | cnnA | cnnB | cnnC |
+  |---|---|---|---|---|---|
+  | validation accuracy | 0.681 | 0.683 | 0.782 | 0.829 | 0.853 |
+  | train (clean images) | 0.687 | 0.694 | 0.802 | 0.874 | 0.891 |
+  | recall smiling | 0.718 | 0.694 | 0.759 | 0.822 | 0.851 |
+  | recall neutral | 0.571 | 0.619 | 0.754 | 0.824 | 0.836 |
+  | recall surprised | 0.754 | 0.735 | 0.831 | 0.841 | 0.872 |
+  | shift 4 px (mean of 4) | 0.649 | 0.656 | 0.752 | 0.812 | 0.836 |
+  | shift 8 px (mean of 4) | 0.514 | 0.502 | 0.642 | 0.751 | 0.793 |
+  | zoom × 0.8 | 0.572 | 0.553 | 0.681 | 0.699 | 0.780 |
+  | contrast × 0.3 | 0.655 | 0.667 | 0.730 | 0.794 | 0.835 |
+  | brightness −50 | 0.665 | 0.667 | 0.760 | 0.806 | 0.833 |
+  | MACs per image | 147,648 | 295,296 | 239,808 | 977,088 | 1,566,912 |
+  | weights (int8: × 8 bits) | 147,648 | 295,296 | 73,992 | 148,872 | 79,752 |
+  | best epoch / training time | 176 / 61 s | 150 / 76 s | 178 / 168 s | 171 / 255 s | 154 / 322 s |
+
+- Hardware estimate (not built). Time per image at 50 MHz, one MAC per cycle per unit,
+  ideal (the current network measures 147,850 cycles for 147,648 MACs):
+
+  | | mlp64 | mlp128 | cnnA | cnnB | cnnC |
+  |---|---|---|---|---|---|
+  | NUM_MACS = 1 | 2.96 ms (measured) | 5.9 ms | 4.8 ms | 19.5 ms | 31.3 ms |
+  | NUM_MACS = 4 | 0.74 ms | 1.5 ms | 1.2 ms | 4.9 ms | 7.8 ms |
+
+  - Budget: one result per field, 16.7 ms (NTSC) or 20 ms (PAL). cnnA fits at
+    NUM_MACS = 1; cnnB needs 2 (NTSC); cnnC needs 2 (both).
+  - The first layer reads the tile RAM, which the next field starts rewriting 4.4 ms
+    (NTSC) / 7.7 ms (PAL) after the tile is finished (2026-12-02 design note). The first
+    conv of every CNN here is 165,888 MACs (3.3 ms at NUM_MACS = 1), inside that window;
+    double-buffering the tile (2 × 2,304 bytes) would remove the limit.
+  - Weight memory: cnnA and cnnC need about half of today's 1.18 Mbit, cnnB the same;
+    mlp128 doubles it (2.36 Mbit; the design uses 1.83 Mbit of 4.07 Mbit today).
+    Feature maps are small (cnnC: 4,608 + 2,304 + 1,152 bytes).
+  - New RTL for a conv front end: a conv_layer (3 × 3 window over a channel-major
+    feature RAM, zero padding, C_in × 9 MACs per output, bias, ReLU, requantize) and
+    max-pooling. Requantize and ReLU never change which value is largest, so pooling can
+    take the max of the raw sums and requantize once per pooled output, with no buffer
+    for the conv outputs. The Python golden model (infer_int, quantize.py) and the
+    arithmetic contract need the same layers. One conv_layer with C_in / C_out / pool
+    parameters covers all three CNNs; the dense part stays, with N_IN 1152 or 2304.
+- Findings:
+  - A wider dense layer does not help (mlp128 +0.2 points): the limit is how the
+    network looks at the image, not its size.
+  - A conv front end adds 10 (cnnA), 15 (cnnB) and 17 (cnnC) points, against a
+    run-to-run training noise of up to 2.6 points. Neutral recall rises from 0.57 to
+    0.75 / 0.82 / 0.84 with smiling and surprised also up, so all three classes end up
+    balanced.
+  - The CNNs are much less sensitive to position, size, contrast and brightness: cnnC
+    keeps 0.79 at an 8-pixel shift, where the MLP has 0.51.
+  - cnnC is the most accurate and has fewer weights than cnnB, but the most MACs; it is
+    the case where NUM_MACS > 1 is needed for real time.
+- Caveats: float models, one seed each, best epoch chosen on the validation set that is
+  reported. Int8 quantization of the conv layers is not checked yet. Run from a scratch
+  script (not in the repo). A CNN front end changes the proposal's fixed 2304 → 64 → 3
+  network: decision pending.
+
+## 2026-12-03 — CNN-C trained and quantized to int8: golden model for the CNN demo (software, phase 1)
+- Goal (decided): put CNN-C on the board next to the current network, with a switch to
+  flip between them for a demo. This entry is the software half: training, int8
+  quantization and the bit-exact integer model the hardware will be checked against.
+- Training: `python sw/python/train.py --arch cnnC --augment --epochs 200 --name
+  fer3_cnnc` (new --arch option; the default MLP run still gives weights/fer3_float.npz
+  exactly, checked again). Same augmentation and settings as fer3_aug. Kept epoch 154:
+  train 0.891 (clean images), val 0.853 — identical to the cnnC run of the comparison
+  entry above (all weights equal).
+- Quantization: new sw/python/quantize_cnn.py (`--name fer3_cnnc`) →
+  weights/fer3_cnnc_int8.npz. Same rules as the MLP (arithmetic_contract.md, DATA_WIDTH
+  8): per-tensor symmetric int8 weights, 32-bit biases in the accumulator scale, each
+  layer's output scale from the largest post-ReLU value on the training set, requantize
+  (acc × M) >> S then clip to 0..127. Pipeline: a0 = pixel − 128; three times conv 3 × 3
+  (zero padding) → 2 × 2 max-pool of the raw sums → requantize; fc1 (1152 → 64, input
+  channel-major c·36 + y·6 + x) → requantize; fc2 (64 → 3) → argmax, ties to the lowest
+  index.
+
+  | Layer | weights | requantize | bias range | worst-case accumulator |
+  |---|---|---|---|---|
+  | conv1 1 → 8 | 72 | (acc × 16406) >> 23 | −8,034 … 1,983 | 26 bits |
+  | conv2 8 → 16 | 1,152 | (acc × 29943) >> 23 | −1,159 … 1,287 | 26 bits |
+  | conv3 16 → 32 | 4,608 | (acc × 24101) >> 22 | −581 … 1,125 | 26 bits |
+  | fc1 1152 → 64 | 73,728 | (acc × 22756) >> 23 | −193 … 987 | 27 bits |
+  | fc2 64 → 3 | 192 | – | −369 … 174 | 26 bits |
+
+  79,752 weights in all (fer3: 147,648). All within ACC_WIDTH 32. sha256 (int data)
+  b3d39b8ea14d86aed846f09c9c6ea31fff0f2b78a26e02b198b092f16e209efe.
+- Checks of the golden model (infer_int_cnn), on all 1,245 validation images:
+  - An independent integer implementation (torch conv2d / max_pool2d on float64
+    tensors holding integers, written separately) gives exactly the same pooled sums
+    and outputs at every conv layer, the same fc1 sums, h and class scores.
+  - Max-pooling the raw sums then requantizing gives exactly the same outputs as
+    requantizing every conv output then pooling (the shortcut the hardware will use).
+  - The numpy float model agrees with the torch model on every image (val 0.8530 both).
+- Float vs int8: val 0.8530 → 0.8490, test 0.8646 → 0.8670; float and int8 agree on
+  0.990 (val) / 0.992 (test) of images. Largest sums seen are far below the bounds
+  (val: conv1 62,633 after pooling, fc1 48,446, class scores 19,917).
+- Robustness, int8 (robustness.py fer3 fer3_aug fer3_cnnc; fer3 → fer3_aug → fer3_cnnc):
+  - Aligned 0.676 → 0.686 → 0.849. Recall smiling / neutral / surprised: 0.65 / 0.64 /
+    0.74 → 0.73 / 0.58 / 0.75 → 0.85 / 0.83 / 0.87. Confusion fer3_cnnc (rows true):
+    smiling 353 / 44 / 18, neutral 46 / 345 / 24, surprised 24 / 32 / 359.
+  - Shift, mean of 4 directions: 2 px 0.615 → 0.671 → 0.842; 4 px 0.520 → 0.648 →
+    0.834; 6 px 0.455 → 0.605 → 0.819; 8 px 0.406 → 0.515 → 0.792. Output shares stay
+    about a third per class at every shift.
+  - Zoom 0.8 / 0.9 / 1.1 / 1.25: fer3_cnnc 0.775 / 0.836 / 0.849 / 0.816.
+  - Brightness −50 / −25 / +25 / +50: 0.833 / 0.843 / 0.847 / 0.847. Contrast × 0.7 /
+    0.5 / 0.3: 0.852 / 0.845 / 0.831.
+  - No face: still arbitrary (no "no face" class): uniform noise → neutral 0.95, smooth
+    blobs (blur 3) → smiling 0.93, flat grey 0–80 and 255 → smiling, 128–210 →
+    surprised.
+  - Test set: fer3 int8 0.6859, fer3_aug 0.6955, fer3_cnnc 0.8670.
+- Not done yet (phase 2): test vectors and weight files for the hardware
+  (gen_vectors), the arithmetic contract section for conv / pool, the conv_layer RTL,
+  the CNN top level, the switch in video_vga, simulation, Quartus, board.
+- Caveats: validation picked the best epoch; the test set was run once per model.
+  Software only.
