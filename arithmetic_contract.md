@@ -377,7 +377,11 @@ bias uses its layer's accumulator scale `s_in * s_w`. Each layer's output scale 
 - **Other dense-network weights.** `fer3_aug` is the same 2304 → 64 → 3 network, trained
   with augmentation. It follows sections 1–9 unchanged.
   `python sw/python/gen_vectors.py --name fer3_aug` writes `test_vectors/fer3_aug/`
-  (same file names as `test_vectors/`, `M1` = 16570, `S1` = 27).
+  (same file names as `test_vectors/`, `M1` = 16570, `S1` = 27). `fer3_far` is the same
+  again, also trained on faces down to 0.6x as big (`train.py --zoom-out 0.6`):
+  `test_vectors/fer3_far/`, `M1` = 22431, `S1` = 27, int weight data sha256
+  `4682cb6b1e60c98b88e121298b2321092e265adef0fc93e8a32de761c4c05588`, val / test int
+  67.07% / 68.03%.
 
 Current build:
 

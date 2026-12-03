@@ -890,3 +890,84 @@ Not a measurement: the design issue met while connecting the network to the vide
     counted). What remains: the face has to be close to the camera and placed
     precisely (next entry).
 - Not done: the camera's PAL / NTSC field rate is still not read.
+
+## 2026-12-03 — fer3_far: trained on smaller faces too (further from the camera); shift tolerance vs accuracy (MLP)
+- Why: with fer3_aug on the board the face has to be close to the camera and placed
+  precisely. fer3_aug (int8, validation):
+  - a face 0.7× as big: 0.488; 0.6× as big: 0.416;
+  - 10 px off-centre: 0.438;
+  - 0.7× as big and 6 px off-centre: 0.422.
+- Idea: the same augmentation, with wider limits. Smaller faces (down to 0.6×, as if
+  1.7× as far from the camera) and / or bigger shifts. New weights only; no hardware
+  change.
+- Changes:
+  - train.py: --shift S (largest move, default 6) and --zoom-out Z (smallest face
+    size; without it, sizes stay 0.85–1.15×).
+    - With neither, --augment reproduces fer3_aug bit for bit (checked by retraining:
+      identical arrays).
+    - Training fills the gaps of a smaller face by repeating the border pixels.
+  - robustness.py: new rows for zoom 0.6 and 0.7, shift 10 and 12, and "far and
+    off-centre" (zoom 0.8 or 0.7, then shift 6 px in each of 4 directions).
+    - Existing rows are unchanged; fer3_aug's shift means reproduce 0.671 / 0.648 /
+      0.605 / 0.515.
+    - The test pads a smaller face with the image's mean, a different fill from the
+      training's.
+- Variants: int8, validation, seed 0, 200 epochs, otherwise as fer3_aug.
+
+  | Training | aligned | zoom 0.7 | zoom 0.6 | shift 8 px | shift 10 px | zoom 0.7 + 6 px | recall smil / neut / surp |
+  |---|---|---|---|---|---|---|---|
+  | fer3_aug (±6 px, 0.85–1.15×) | 0.686 | 0.488 | 0.416 | 0.515 | 0.438 | 0.422 | 0.73 / 0.58 / 0.75 |
+  | zoom-out 0.6 (fer3_far) | 0.671 | 0.586 | 0.509 | 0.487 | 0.425 | 0.447 | 0.64 / 0.63 / 0.75 |
+  | ±10 px | 0.629 | 0.457 | 0.398 | 0.556 | 0.507 | 0.424 | 0.64 / 0.49 / 0.75 |
+  | ±10 px, zoom-out 0.6 | 0.618 | 0.524 | 0.455 | 0.551 | 0.483 | 0.494 | 0.58 / 0.53 / 0.73 |
+  | ±12 px, zoom-out 0.5 | 0.566 | 0.492 | 0.479 | 0.520 | 0.495 | 0.472 | 0.45 / 0.52 / 0.73 |
+
+  (Shift columns: mean of the 4 directions.)
+- Reading:
+  - Distance tolerance is nearly free: +10 points at 0.7× and 0.6×, −1.5 aligned.
+    That cost is within the seed spread of up to 2.6 points.
+  - Position tolerance is not. ±10 px gains 7 points at 10 px off but costs 5.7
+    aligned (6.8 together with the zoom-out).
+  - Why: the dense layer sees each position of a face as a different input, and 64
+    neurons cannot cover many positions without losing the centred case. A wider
+    layer does not help (mlp128 in the float sweep above).
+  - Position is the CNN's job: CNN-C holds 0.79 at 8 px off, trained only with
+    fer3_aug's augmentation.
+- Chosen: zoom-out 0.6, saved as fer3_far.
+  - Command: `python sw/python/train.py --augment --zoom-out 0.6 --epochs 200 --name
+    fer3_far`. Kept epoch 181 (train 0.677 on clean images, val 0.671).
+  - vs fer3_aug:
+    - Zoom 0.8 / 0.9 / 1.1 / 1.25: 0.627 / 0.649 / 0.647 / 0.594 (fer3_aug 0.572 /
+      0.643 / 0.667 / 0.627).
+    - Shift, mean of 4 directions, 2 / 4 / 6 / 8 px: 0.655 / 0.645 / 0.586 / 0.487.
+    - Brightness −50 / −25 / +25 / +50: 0.643 / 0.661 / 0.661 / 0.648.
+    - Contrast × 0.7 / 0.5 / 0.3: 0.669 / 0.667 / 0.633.
+  - Aligned output shares 0.31 / 0.34 / 0.35. Confusion (rows true): smiling 264 / 94
+    / 57, neutral 88 / 261 / 66, surprised 33 / 72 / 310. Neutral recall 0.58 → 0.63;
+    smiling 0.73 → 0.64.
+  - No face: still arbitrary. Noise 0.70 / 0.12 / 0.17, gradients 0.38 / 0.60 / 0.01;
+    flat grey 0–80 → neutral, 128–255 → smiling.
+  - Test set (quantize.py, once on this model): int8 0.6803 (float 0.6819); fer3_aug
+    0.6955.
+  - Quantization: requantize (acc1 × 22431) >> 27; b1_q [−31,604, 12,893], b2_q [−185,
+    310]; int / float agreement 0.986 (val). sha256 (int data)
+    4682cb6b1e60c98b88e121298b2321092e265adef0fc93e8a32de761c4c05588.
+- Hardware: video_vga now loads fer3_far (test_vectors/fer3_far/, from `gen_vectors.py
+  --name fer3_far`; M1 22431, S1 27).
+  - Simulation, tb_video_classify (PAL image 0, NTSC image 2): every check passes.
+  - check_classify: every run matches infer_int exactly. PAL [−532, −222, 1368], then
+    [−1522, −1573, 1251]; NTSC [−2462, −908, −1563].
+  - Quartus: 1,277 ALMs, 230 / 397 M10K. Setup slack CLOCK_50 6.719 ns, TD_CLK27
+    21.241 ns; hold 0.294 / 0.226 ns. Reports in results/2026-12-03_video_vga_fer3_far/.
+  - Programmed over JTAG; not yet tried live.
+  - Standing further back, keep the face centred in the box: the guides mark a face
+    that fills the box.
+- fer3_aug stays available on git branch fer3_aug, the commit where the board ran it.
+- Next for the CNN: retrain CNN-C with the same smaller-face training, and probably
+  wider shifts, which a CNN should absorb. Then both sides of the SW6 demo are trained
+  alike. Only the weight files and cnn_params.svh change, not the RTL.
+- Caveats:
+  - One training run (seed 0) per variant; the seed spread is up to 2.6 points.
+  - Chosen on validation; the test set was run once.
+  - The smaller-face test pads with a flat mean, while a real background is busier.
+  - Software and simulation only; not yet evaluated on the board.

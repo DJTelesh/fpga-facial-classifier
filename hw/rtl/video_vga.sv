@@ -31,12 +31,13 @@
 //   yellow = 2 surprised
 module video_vga #(
     // Weight and bias files, relative to the Quartus project directory (hw/quartus):
-    // fer3_aug, the dense network trained on shifted / zoomed / contrast-changed faces.
-    // Its M1 / S1 come from test_vectors/fer3_aug/quant_params.svh (Quartus search path).
-    W1_FILE = "../../test_vectors/fer3_aug/w1.hex",
-    B1_FILE = "../../test_vectors/fer3_aug/b1.hex",
-    W2_FILE = "../../test_vectors/fer3_aug/w2.hex",
-    B2_FILE = "../../test_vectors/fer3_aug/b2.hex"
+    // fer3_far, the dense network trained on shifted / contrast-changed faces, including
+    // faces down to 0.6x as big (further from the camera). Its M1 / S1 come from
+    // test_vectors/fer3_far/quant_params.svh (Quartus search path).
+    W1_FILE = "../../test_vectors/fer3_far/w1.hex",
+    B1_FILE = "../../test_vectors/fer3_far/b1.hex",
+    W2_FILE = "../../test_vectors/fer3_far/w2.hex",
+    B2_FILE = "../../test_vectors/fer3_far/b2.hex"
 )(
     input  logic       CLOCK_50,
     input  logic [3:0] KEY,

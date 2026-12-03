@@ -12,10 +12,12 @@ CNN, quantize_cnn.py --name <name>).
 
 Tests (one row each; accuracy, then the share of outputs per class smil / neut / surp):
   - aligned: the validation images as they are, plus the confusion matrix
-  - shifted 2, 4, 6, 8 pixels down / up / right / left; the edge row or column is
-    repeated into the gap (8 pixels = 17% of the tile, 64 screen pixels on the VGA box)
-  - zoomed 0.8 / 0.9 / 1.1 / 1.25 about the centre (bilinear; cropped back to 48 x 48
-    when larger, padded with the image's mean when smaller)
+  - shifted 2, 4, 6, 8, 10, 12 pixels down / up / right / left; the edge row or column
+    is repeated into the gap (8 pixels = 17% of the tile, 64 screen pixels on the VGA box)
+  - zoomed 0.6 / 0.7 / 0.8 / 0.9 / 1.1 / 1.25 about the centre (bilinear; cropped back to
+    48 x 48 when larger, padded with the image's mean when smaller). 0.7 = the face
+    0.7x as big, as if 1.4x as far from the camera
+  - far and off-centre: zoomed 0.8 or 0.7, then shifted 6 pixels in each direction
   - brightness -50 / -25 / +25 / +50 levels; contrast x0.7 / 0.5 / 0.3 about each
     image's mean (clipped to 0..255)
   - no face (2,000 generated tiles each, seed 0): uniform noise; smooth blobs (noise,
@@ -36,6 +38,11 @@ from quantize_cnn import infer_int_cnn              # noqa: E402  (golden model,
 
 ROOT = Path(__file__).resolve().parents[2]
 N_FAKE = 2000                      # generated no-face tiles per kind
+SHIFTS = (2, 4, 6, 8, 10, 12)
+
+
+def DIRS(s):
+    return (("down", s, 0), ("up", -s, 0), ("right", 0, s), ("left", 0, -s))
 FLAT_LEVELS = (0, 40, 80, 128, 170, 210, 255)
 
 
@@ -94,11 +101,15 @@ def tests(d):
     img = x.reshape(-1, 48, 48)
     xf = x.astype(np.float64)
     out = [("aligned", x, y)]
-    for s in (2, 4, 6, 8):
-        for name, dy, dx in (("down", s, 0), ("up", -s, 0), ("right", 0, s), ("left", 0, -s)):
+    for s in SHIFTS:
+        for name, dy, dx in DIRS(s):
             out.append((f"shift {s} px {name}", shift(img, dy, dx).reshape(len(x), -1), y))
-    for f in (0.8, 0.9, 1.1, 1.25):
+    for f in (0.6, 0.7, 0.8, 0.9, 1.1, 1.25):
         out.append((f"zoom x{f}", zoom(img, f).reshape(len(x), -1), y))
+    for f in (0.8, 0.7):
+        small = zoom(img, f)
+        for name, dy, dx in DIRS(6):
+            out.append((f"far: zoom x{f} + 6 px {name}", shift(small, dy, dx).reshape(len(x), -1), y))
     for b in (-50, -25, 25, 50):
         out.append((f"brightness {b:+d}", xf + b, y))
     m = xf.mean(1, keepdims=True)
@@ -131,6 +142,7 @@ def main():
           + "".join(f"{n:>{col}}" for n in models))
     print(f"{'':<34}" + "".join(f"{'acc   ' + ' / '.join(names):>{col}}" for _ in models))
     shift_acc = {n: {} for n in models}
+    far_acc = {n: {} for n in models}
     confusion = {}
     for label, imgs, y in tests(d):
         row = f"{label:<34}"
@@ -144,14 +156,19 @@ def main():
                 row += f"{acc + '  ' + ' / '.join(f'{v:.2f}' for v in share):>{col}}"
             if label.startswith("shift"):
                 shift_acc[n].setdefault(int(label.split()[1]), []).append((p == y).mean())
+            if label.startswith("far"):
+                far_acc[n].setdefault(label.split()[2], []).append((p == y).mean())
             if label == "aligned":
                 confusion[n] = np.zeros((3, 3), int)
                 np.add.at(confusion[n], (y, p), 1)
         print(row)
 
     print("\nshift, mean of the 4 directions")
-    for s in (2, 4, 6, 8):
-        print(f"  {s} px{'':<27}" + "".join(f"{np.mean(shift_acc[n][s]):>{col}.3f}" for n in models))
+    for s in SHIFTS:
+        print(f"  {s} px{'':<{29 - len(str(s))}}" + "".join(f"{np.mean(shift_acc[n][s]):>{col}.3f}" for n in models))
+    print("far and off-centre (zoomed, then shifted 6 px), mean of the 4 directions")
+    for f in ("x0.8", "x0.7"):
+        print(f"  zoom {f}{'':<23}" + "".join(f"{np.mean(far_acc[n][f]):>{col}.3f}" for n in models))
     print("\nconfusion, aligned (rows true, columns predicted: " + " / ".join(names) + ")")
     for n in models:
         print(f"  {n}: " + "   ".join(f"{names[i]} {confusion[n][i]}" for i in range(3)))

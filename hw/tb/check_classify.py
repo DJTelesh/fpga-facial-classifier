@@ -9,7 +9,7 @@ class, catches input errors that happen to give the same class.
 
 Reads <outdir>/runs.txt (run, hardware pred, acc2[0..2]) and <outdir>/tile_run<k>.hex
 (2304 raw pixels, the tile RAM at the end of run k). Also checks that the weight files
-the hardware loads (test_vectors/fer3_aug/*.hex) hold the weights infer_int uses.
+the hardware loads (test_vectors/fer3_far/*.hex) hold the weights infer_int uses.
 """
 import sys
 from pathlib import Path
@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
-NAME = "fer3_aug"                       # the weights video_vga loads
+NAME = "fer3_far"                       # the weights video_vga loads
 VEC = ROOT / "test_vectors" / NAME
 sys.path.insert(0, str(ROOT / "sw" / "python"))
 from quantize import infer_int, int_weights_path   # noqa: E402  (golden model)

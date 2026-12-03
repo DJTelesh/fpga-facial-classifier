@@ -8,9 +8,13 @@ import torch.nn.functional as F
 
 # python sw/python/train.py                                    -> weights/fer3_float.npz
 # python sw/python/train.py --augment --epochs 200 --name fer3_aug -> weights/fer3_aug_float.npz
+# python sw/python/train.py --augment --zoom-out 0.6 --epochs 200 --name fer3_far
+#                                                          -> weights/fer3_far_float.npz
 # python sw/python/train.py --arch cnnC --augment --epochs 200 --name fer3_cnnc
 #                                                          -> weights/fer3_cnnc_float.npz
-# Without --augment / --arch the result is bit-for-bit the original model.
+# --shift / --zoom-out widen the augmentation (faces further from the centre / further
+# from the camera). Without them --augment is bit-for-bit the fer3_aug training, and
+# without --augment / --arch the result is bit-for-bit the original model.
 ap = argparse.ArgumentParser()
 ap.add_argument("--augment", action="store_true",
                 help="train on a new random shifted / zoomed / mirrored / contrast- and "
@@ -19,6 +23,11 @@ ap.add_argument("--epochs", type=int, default=20)
 ap.add_argument("--arch", choices=["mlp", "cnnC"], default="mlp",
                 help="mlp: 2304 -> 64 -> 3 (default); cnnC: three 3x3 conv layers in front")
 ap.add_argument("--name", default="fer3", help="writes weights/<name>_float.npz")
+ap.add_argument("--shift", type=int, default=6,
+                help="augmentation: largest move, pixels in each direction (default 6)")
+ap.add_argument("--zoom-out", type=float, default=None,
+                help="augmentation: smallest face size, e.g. 0.6 = a face 0.6x as big "
+                     "(further from the camera); default: 0.85 to 1.15 about 1")
 args = ap.parse_args()
 
 # paths are relative to the repo root so the script runs from any folder
@@ -65,8 +74,8 @@ optimizer = torch.optim.Adam(model.parameters(), lr = 0.001)
 # a few pixels off-centre looks like a different input; the camera never lines a face
 # up as exactly as FER-2013 does. Training on randomly moved copies of the same images
 # teaches the network that a moved face is the same expression. Hardware is unchanged.
-SHIFT = 6      # up to +/- 6 pixels left/right and up/down (12% of the tile)
-ZOOM = 0.15    # face 0.85x to 1.15x as big
+SHIFT = args.shift   # up to +/- SHIFT pixels left/right and up/down (6 = 12% of the tile)
+ZOOM = 0.15    # face 0.85x to 1.15x as big; with --zoom-out Z: Z to 1.15x
 BRIGHT = 40    # up to +/- 40 brightness levels (of 255)
 CONTRAST = (0.4, 1.2)   # contrast 0.4x (flatter) to 1.2x, about the image's own mean
 
@@ -76,7 +85,10 @@ def augment(xb):
     the border pixels."""
     n = len(xb)
     img = xb.view(n, 1, 48, 48)
-    zoom = 1 + (torch.rand(n) * 2 - 1) * ZOOM
+    if args.zoom_out is None:
+        zoom = 1 + (torch.rand(n) * 2 - 1) * ZOOM
+    else:       # uniform from zoom_out (small, far away) to 1 + ZOOM
+        zoom = args.zoom_out + torch.rand(n) * (1 + ZOOM - args.zoom_out)
     mirror = torch.where(torch.rand(n) < 0.5, -1.0, 1.0)
     # affine_grid: output pixel (x, y) is read from input (a*x + dx, b*y + dy), with the
     # tile running from -1 to 1, so one pixel is 2/48
