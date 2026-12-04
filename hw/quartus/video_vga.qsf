@@ -21,7 +21,10 @@ set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/mac_unit.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/requant.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/ram.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/weight_rom.sv
-set_global_assignment -name SEARCH_PATH ../../test_vectors/fer3_far
+set_global_assignment -name SEARCH_PATH ../../test_vectors/fer4_far
+set_global_assignment -name SEARCH_PATH ../../test_vectors/fer4_cnnc_far10
+set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/conv_layer.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/cnn.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/video_probe.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/bt656_rx.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/video_stats.sv

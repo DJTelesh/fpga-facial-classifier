@@ -6,7 +6,7 @@
 //   - the face box: a 2-pixel frame just outside the square of stored pixels
 //     rows BOX_R0 .. BOX_R0+BOX_SIDE-1, columns BOX_C0 .. BOX_C0+BOX_SIDE-1, coloured
 //     by the network's last class: blue = no result yet, green = 0 smiling,
-//     white = 1 neutral, yellow = 2 surprised
+//     white = 1 neutral, yellow = 2 surprised, red = 3 angry (4-class networks only)
 //   - the network's TN x TN input tile, drawn 2 x 2 per pixel with its top-left corner
 //     at screen (THUMB_X, THUMB_Y)
 //   - face guides in magenta inside the box (when `guides` is 1): a cross on each eye
@@ -15,6 +15,11 @@
 //     aligned faces), so it does best when the face lines up with the guides. They are
 //     drawn on the VGA output only; the tile the network reads is built from the video
 //     and never sees them.
+//   - the expression icon (when `icon` is 1): a 96 x 96 black square in the top-right
+//     corner, mirroring the thumbnail, with a round face in the class colour and black
+//     features: two eyes and a smile (0 smiling), a straight mouth (1 neutral), an
+//     open O mouth (2 surprised), or slanted eyebrows and a frown (3 angry). Before the
+//     first result the face is blue, with no features.
 //
 // Runs on CLOCK_50 with a pixel step every other cycle (25 MHz pixel clock; the VGA
 // standard's 25.175 MHz is within what monitors accept). VGA_CLK is the step register
@@ -23,8 +28,10 @@
 //
 // Pipeline, per pixel (two CLOCK_50 cycles):
 //   step edge   h, v advance; raddr and taddr follow combinationally
-//   next edge   the RAMs register mem[raddr] into rdata and tile[taddr] into tdata
-//   step edge   rdata / tdata and the syncs for that h, v go to the output registers
+//   next edge   the RAMs register mem[raddr] into rdata and tile[taddr] into tdata;
+//               the icon's colour for h, v is registered too
+//   step edge   rdata / tdata / icon colour and the syncs for that h, v go to the
+//               output registers
 //
 // Timing (pixels / lines): visible 640 / 480, front porch 16 / 10, sync 96 / 2,
 // back porch 48 / 33, total 800 / 525. Both syncs active low.
@@ -50,6 +57,7 @@ module vga_out #(
     input  logic        rst_n,
     input  logic        test_pattern,       // 1: 8 colour bars instead of the camera view
     input  logic        guides,             // 1: draw the face guides in the box
+    input  logic        icon,               // 1: draw the expression icon (top right)
     output logic [16:0] raddr,              // to the frame buffer
     input  logic [7:0]  rdata,
     output logic [11:0] taddr,              // to the tile RAM
@@ -100,7 +108,7 @@ module vga_out #(
                 2'd0:    frame_rgb = 24'h00FF00;    // smiling: green
                 2'd1:    frame_rgb = 24'hFFFFFF;    // neutral: white
                 2'd2:    frame_rgb = 24'hFFFF00;    // surprised: yellow
-                default: frame_rgb = 24'hFF0000;    // never produced: red
+                default: frame_rgb = 24'hFF0000;    // 3, angry (4-class networks): red
             endcase
     end
 
@@ -126,6 +134,86 @@ module vga_out #(
     assign on_mouth = (in_range(v, MY - 1, MY + 1) && in_range(h, MX0, MX1)) ||
                       (in_range(v, MY - CAP, MY + CAP) &&
                        (in_range(h, MX0, MX0 + 2) || in_range(h, MX1 - 2, MX1)));
+
+    // Expression icon. Shapes are tested in doubled coordinates X = 2x - 95, Y = 2y - 95
+    // (x, y = 0..95 inside the square): odd numbers, symmetric about the centre, so each
+    // shape is exactly mirror-symmetric. Sizes below are in screen pixels (half of X / Y).
+    //   face   disc, radius 44, centred
+    //   eyes   discs, radius 6, at (-16, -12) and (16, -12) from the centre
+    //   0      smile: ring around (0, 2), radii 22-28, the part 10 or more below its centre
+    //   1      straight mouth: 32 wide, 6 high, rows 14-19 below the centre
+    //   2      O mouth: elliptic ring around (0, 20), outside 11 x 14, hole 5 x 8 (half-axes)
+    //   3      eyebrows: bars 6 high (vertically) from (-26, -30) down to (-6, -21) and
+    //          mirrored, a V over the eyes; frown: ring around (0, 42), radii 20-26, the
+    //          part 10 or more above its centre
+    localparam int ICON_N = 96;
+    localparam int ICON_X = H_VIS - THUMB_X - ICON_N;   // 528
+    localparam int ICON_Y = THUMB_Y;                    // 16
+
+    logic              in_icon, face, eyes, smile, flat, open_o, brows, frown, mouth;
+    logic signed [8:0] ix, iy;                          // X, Y: -95 .. 95 inside the icon
+    logic [17:0]       x2, y2, xl2, xr2, ye2, ys2, yo2, yf2; // squares of X, Y and offsets
+    int                bl, br;                          // eyebrow lines (20 x vertical distance)
+    logic [23:0]       icon_rgb_d, icon_rgb;            // icon colour (_d: before the register)
+    logic              icon_on_d, icon_on;
+
+    function automatic logic [17:0] sq(input logic signed [8:0] a);
+        logic signed [17:0] w;
+        w = a;
+        return 18'(w * w);
+    endfunction
+
+    assign in_icon = (h >= 10'(ICON_X)) && (h < 10'(ICON_X + ICON_N)) &&
+                     (v >= 10'(ICON_Y)) && (v < 10'(ICON_Y + ICON_N));
+    assign ix  = 9'(2 * (int'(h) - ICON_X) - 95);
+    assign iy  = 9'(2 * (int'(v) - ICON_Y) - 95);
+    assign x2  = sq(ix);
+    assign y2  = sq(iy);
+    assign xl2 = sq(ix + 9'sd32);                       // left eye,  X = -32
+    assign xr2 = sq(ix - 9'sd32);                       // right eye, X = 32
+    assign ye2 = sq(iy + 9'sd24);                       // eyes,      Y = -24
+    assign ys2 = sq(iy - 9'sd4);                        // smile,     Y = 4
+    assign yo2 = sq(iy - 9'sd40);                       // O mouth,   Y = 40
+    assign yf2 = sq(iy - 9'sd84);                       // frown,     Y = 84
+
+    assign face   = x2 + y2 < 18'd7744;                 // (2 * 44)^2
+    assign eyes   = (xl2 + ye2 < 18'd144) || (xr2 + ye2 < 18'd144);    // (2 * 6)^2
+    assign smile  = (x2 + ys2 < 18'd3136) && (x2 + ys2 >= 18'd1936) && (iy >= 9'sd24);
+    assign flat   = (ix > -9'sd32) && (ix < 9'sd32) && (iy >= 9'sd28) && (iy < 9'sd40);
+    // outside: X^2 / 22^2 + Y'^2 / 28^2 < 1; hole: X^2 / 10^2 + Y'^2 / 16^2 < 1
+    assign open_o = (int'(x2) * 784 + int'(yo2) * 484 < 379_456) &&
+                    !(int'(x2) * 256 + int'(yo2) * 100 < 25_600);
+    // Left eyebrow: the line y = -21 + 0.45 (x + 6) for x = -26 .. -6 (pixels), i.e.
+    // 20 Y - 9 X + 732 = 0 in X, Y; within 3 pixels above or below it means |that| < 120.
+    // The right one is its mirror image (X -> -X).
+    assign bl     = 20 * int'(iy) - 9 * int'(ix) + 732;
+    assign br     = 20 * int'(iy) + 9 * int'(ix) + 732;
+    assign brows  = (bl > -120 && bl < 120 && ix >= -9'sd52 && ix <= -9'sd12) ||
+                    (br > -120 && br < 120 && ix >= 9'sd12 && ix <= 9'sd52);
+    assign frown  = (x2 + yf2 < 18'd2704) && (x2 + yf2 >= 18'd1600) && (iy <= 9'sd64);
+
+    always_comb begin
+        case (cls)
+            2'd0:    mouth = smile;
+            2'd1:    mouth = flat;
+            2'd2:    mouth = open_o;
+            default: mouth = brows || frown;            // 3, angry
+        endcase
+        if (!face)
+            icon_rgb_d = 24'h000000;                    // the square around the face
+        else if (cls_valid && (eyes || mouth))
+            icon_rgb_d = 24'h000000;                    // features
+        else
+            icon_rgb_d = frame_rgb;                     // the face: class colour, blue before
+        icon_on_d = icon && in_icon;
+    end
+
+    // h, v hold for two cycles; this register's value at a step edge is for the h, v
+    // that are being output then (as rdata and tdata are)
+    always_ff @(posedge clk) begin
+        icon_on  <= icon_on_d;
+        icon_rgb <= icon_rgb_d;
+    end
 
     assign raddr = vis ? 17'(v[9:1] * W + h[9:1]) : 17'd0;
     assign taddr = in_thumb ? 12'(tv[9:1] * TN + th[9:1]) : 12'd0;
@@ -168,6 +256,8 @@ module vga_out #(
                     VGA_R <= tdata;
                     VGA_G <= tdata;
                     VGA_B <= tdata;
+                end else if (icon_on) begin
+                    {VGA_R, VGA_G, VGA_B} <= icon_rgb;
                 end else if (on_frame) begin
                     {VGA_R, VGA_G, VGA_B} <= frame_rgb;
                 end else if (guides && (on_eye || on_mouth)) begin

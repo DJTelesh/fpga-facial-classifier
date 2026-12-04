@@ -102,6 +102,28 @@ def int_weights_path(bits, name="fer3"):
     return ROOT / "weights" / f"{name}_int{bits}.npz"
 
 
+def dataset_name(w):
+    """The dataset a weights file (float or int) was trained on: its "data" entry, or
+    fer3 for the models made before fer4 existed (they have none)."""
+    return str(w["data"]) if "data" in w else "fer3"
+
+
+def load_dataset(name):
+    return np.load(ROOT / f"{name}.npz")
+
+
+def print_confusion(y, p, class_names, title):
+    """Rows: true class, columns: predicted class, then each class's recall."""
+    k = len(class_names)
+    m = np.zeros((k, k), int)
+    np.add.at(m, (y, p), 1)
+    names = [str(n)[:9] for n in class_names]
+    print(f"  {title} (rows true, columns predicted)")
+    print("  " + " " * 11 + "".join(f"{n:>11}" for n in names) + f"{'recall':>9}")
+    for i in range(k):
+        print(f"  {names[i]:<11}" + "".join(f"{v:>11}" for v in m[i]) + f"{m[i, i] / m[i].sum():>9.3f}")
+
+
 def round_half_up(v):
     """floor(v + 0.5), NOT np.round (which rounds half to even)."""
     return np.floor(v + 0.5)
@@ -210,8 +232,10 @@ def save_if_changed(path, q):
     return True
 
 
-def report(d, f, fmt, name="fer3"):
+def report(d, f, fmt, name="fer3", data="fer3"):
     q = quantize(f, d["x_train"], fmt)
+    if data != "fer3":
+        q["data"] = np.str_(data)          # gen_vectors / robustness read it
     path = int_weights_path(fmt.bits, name)
     written = save_if_changed(path, q)
 
@@ -252,6 +276,8 @@ def report(d, f, fmt, name="fer3"):
         print(f"  {split:<6} {(p_float == y).mean():>10.4f} {(p_int == y).mean():>10.4f}"
               f" {(p_float == p_int).mean():>8.4f}"
               f" {np.abs(mid['acc1']).max():>16,} {np.abs(mid['acc2']).max():>16,}")
+    print()
+    print_confusion(d["y_val"], infer_int(d["x_val"], q), d["class_names"], f"{data} val, integer model")
 
 
 def sweep(d, f):
@@ -274,7 +300,7 @@ def sweep(d, f):
             acc.append((p == d[f"y_{s}"]).mean())
             agree.append((p == p_float[s]).mean())
         print(row + f" {acc[0]:>9.4f} {acc[1]:>9.4f} {agree[0]:>10.4f} {agree[1]:>11.4f}")
-    print("  chance = 0.3333")
+    print(f"  chance = {1 / len(d['class_names']):.4f}")
 
 
 def main():
@@ -286,12 +312,13 @@ def main():
                     help="model name: reads weights/<name>_float.npz (default fer3)")
     args = ap.parse_args()
 
-    d = np.load(ROOT / "fer3.npz")
     f = dict(np.load(float_weights_path(args.name)))
+    data = dataset_name(f)
+    d = load_dataset(data)
     if args.sweep:
         sweep(d, f)
     else:
-        report(d, f, Fmt(args.bits), args.name)
+        report(d, f, Fmt(args.bits), args.name, data)
 
 
 if __name__ == "__main__":

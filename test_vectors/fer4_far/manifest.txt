@@ -1,0 +1,9 @@
+dataset             : fer4.npz
+dataset sha256      : 01a5c5fa4dcd176573112adde208dfd569be586bc99059f67869091afadeb83f
+weights             : weights/fer4_far_int8.npz
+int weight sha256   : dd3834f4a0eacc103566ee1cb7f27417a2a1107d88fcdd2b4bdf677b9db38d7e
+DATA_WIDTH          : 8
+ACC_WIDTH           : 32
+images              : x_val[0:4]
+M1                  : 21689
+S1                  : 27

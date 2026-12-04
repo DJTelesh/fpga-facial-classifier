@@ -12,6 +12,7 @@ import torch.nn.functional as F
 #                                                          -> weights/fer3_far_float.npz
 # python sw/python/train.py --arch cnnC --augment --epochs 200 --name fer3_cnnc
 #                                                          -> weights/fer3_cnnc_float.npz
+# --data fer4 trains on fer4.npz (fer3 + angry, 4 classes; prepare_data.py --classes 4).
 # --shift / --zoom-out widen the augmentation (faces further from the centre / further
 # from the camera). Without them --augment is bit-for-bit the fer3_aug training, and
 # without --augment / --arch the result is bit-for-bit the original model.
@@ -23,6 +24,8 @@ ap.add_argument("--epochs", type=int, default=20)
 ap.add_argument("--arch", choices=["mlp", "cnnC"], default="mlp",
                 help="mlp: 2304 -> 64 -> 3 (default); cnnC: three 3x3 conv layers in front")
 ap.add_argument("--name", default="fer3", help="writes weights/<name>_float.npz")
+ap.add_argument("--data", default="fer3",
+                help="dataset <data>.npz in the repo root: fer3 (default) or fer4 (+ angry)")
 ap.add_argument("--shift", type=int, default=6,
                 help="augmentation: largest move, pixels in each direction (default 6)")
 ap.add_argument("--zoom-out", type=float, default=None,
@@ -36,7 +39,8 @@ OUT = ROOT / "weights" / f"{args.name}_float.npz"
 
 torch.manual_seed(0) #same seed -> same weights every run
 
-d = np.load(ROOT / "fer3.npz")
+d = np.load(ROOT / f"{args.data}.npz")
+N_CLASSES = len(d["class_names"])                  # 3 for fer3, 4 for fer4
 
 # (x - 128) / 128 puts pixels in [-1, 1). On the FPGA this is just x - 128 as an int8.
 x_train = torch.from_numpy((d["x_train"].astype(np.float32) - 128) / 128)
@@ -50,8 +54,8 @@ if args.arch == "mlp":
         nn.Linear(2304, 64),
         nn.ReLU(),
 
-        #output layer: 64 neurons -> 3 class scores
-        nn.Linear(64, 3),
+        #output layer: 64 neurons -> one score per class
+        nn.Linear(64, N_CLASSES),
     )
 else:
     # CNN-C: three 3x3 convolutions (8, 16, 32 filters, zero padding), each followed by
@@ -65,7 +69,7 @@ else:
         nn.Conv2d(16, 32, 3, padding=1), nn.ReLU(), nn.MaxPool2d(2),
         nn.Flatten(),                                   # channel-major: c*36 + y*6 + x
         nn.Linear(32 * 6 * 6, 64), nn.ReLU(),
-        nn.Linear(64, 3),
+        nn.Linear(64, N_CLASSES),
     )
 criterion = nn.CrossEntropyLoss()
 optimizer = torch.optim.Adam(model.parameters(), lr = 0.001)
@@ -143,15 +147,18 @@ for epoch in range(args.epochs):
 
 # the test set is deliberately not touched here -- quantize.py reports it once at the end
 
-# save as plain numpy arrays so quantize.py doesn't need torch
+# save as plain numpy arrays so quantize.py doesn't need torch. A model trained on another
+# dataset records its name, so quantize / gen_vectors / robustness use the same data.
+extra = {} if args.data == "fer3" else {"data": np.str_(args.data)}
 if args.arch == "mlp":
     np.savez(
         OUT,
         w1=best_state["0.weight"].numpy(),   # (64, 2304)
         b1=best_state["0.bias"].numpy(),     # (64,)
-        w2=best_state["2.weight"].numpy(),   # (3, 64)
-        b2=best_state["2.bias"].numpy(),     # (3,)
+        w2=best_state["2.weight"].numpy(),   # (N_CLASSES, 64)
+        b2=best_state["2.bias"].numpy(),     # (N_CLASSES,)
         best_val_acc=best_val_acc,
+        **extra,
     )
 else:   # read by quantize_cnn.py
     s = {k: v.numpy() for k, v in best_state.items()}
@@ -162,7 +169,8 @@ else:   # read by quantize_cnn.py
         c2_w=s["4.weight"], c2_b=s["4.bias"],      # (16, 8, 3, 3)
         c3_w=s["7.weight"], c3_b=s["7.bias"],      # (32, 16, 3, 3)
         fc1_w=s["11.weight"], fc1_b=s["11.bias"],  # (64, 1152)
-        fc2_w=s["13.weight"], fc2_b=s["13.bias"],  # (3, 64)
+        fc2_w=s["13.weight"], fc2_b=s["13.bias"],  # (N_CLASSES, 64)
         best_val_acc=best_val_acc,
+        **extra,
     )
 print(f"best val acc {best_val_acc:.4f}, saved to {OUT.relative_to(ROOT)}")

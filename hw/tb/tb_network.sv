@@ -1,7 +1,8 @@
 // Run from the REPO ROOT (the $readmemh paths are relative to it):
 //   iverilog -g2012 -I test_vectors -o tb_network.vvp hw/rtl/mac_unit.sv hw/rtl/weight_rom.sv hw/rtl/dense_layer.sv hw/rtl/requant.sv hw/rtl/ram.sv hw/rtl/network.sv hw/tb/tb_network.sv
 //   vvp -n tb_network.vvp
-// int8 only for now.
+// int8 only for now. Another model, e.g. the 4-class fer4_far:
+//   -I test_vectors/fer4_far -Ptb_network.VEC=\"test_vectors/fer4_far/\" -Ptb_network.N_CLASS=4
 `timescale 1ns/1ps
 `default_nettype none
 
@@ -9,9 +10,10 @@ module tb_network;
 
     localparam int N_IN     = 2304;
     localparam int N_HIDDEN = 64;
-    localparam int N_CLASS  = 3;
+    parameter      VEC      = "test_vectors/";   // weights and golden values
+    parameter  int N_CLASS  = 3;                 // 3 (fer3 models) or 4 (fer4: + angry)
     localparam int N_IMAGES = 4;        // must match N_IMAGES in gen_vectors.py
-    localparam int EXPECTED = 147850;   // predicted: 147,648 + 1 + 3*(1+64+1+1)
+    localparam int EXPECTED = 147_649 + N_CLASS * (1 + 64 + 1 + 1);   // 147,850 for 3 classes
     localparam int TIMEOUT  = 200000;
 
     // 1. one signal per network port
@@ -39,7 +41,8 @@ module tb_network;
     int cycles;         // clock cycles from start to done
 
     // 2. the design under test, ports connected by name
-    network dut (
+    network #(.W1_FILE({VEC, "w1.hex"}), .B1_FILE({VEC, "b1.hex"}),
+              .W2_FILE({VEC, "w2.hex"}), .B2_FILE({VEC, "b2.hex"}), .N_CLASSES(N_CLASS)) dut (
         .clk    (clk),
         .rst_n  (rst_n),
         .start  (start),
@@ -51,7 +54,7 @@ module tb_network;
 
     assign rom_addr = img * N_IN + x_addr;
 
-    weight_rom #(.DATA_WIDTH(8), .DEPTH(N_IMAGES*N_IN), .INIT_FILE("test_vectors/imgs_x.hex")) x_rom (
+    weight_rom #(.DATA_WIDTH(8), .DEPTH(N_IMAGES*N_IN), .INIT_FILE({VEC, "imgs_x.hex"})) x_rom (
         .clk  (clk),
         .addr (rom_addr),
         .data (x_data)
@@ -94,10 +97,10 @@ module tb_network;
         start = 0;
 
         for (int k = 0; k < N_IMAGES; k++) begin
-            $readmemh($sformatf("test_vectors/img%0d_acc1.hex", k), acc1_mem);
-            $readmemh($sformatf("test_vectors/img%0d_h.hex", k),    h_mem);
-            $readmemh($sformatf("test_vectors/img%0d_acc2.hex", k), acc2_mem);
-            $readmemh($sformatf("test_vectors/img%0d_pred.hex", k), pred_mem);
+            $readmemh($sformatf("%simg%0d_acc1.hex", VEC, k), acc1_mem);
+            $readmemh($sformatf("%simg%0d_h.hex", VEC, k),    h_mem);
+            $readmemh($sformatf("%simg%0d_acc2.hex", VEC, k), acc2_mem);
+            $readmemh($sformatf("%simg%0d_pred.hex", VEC, k), pred_mem);
             if ($isunknown(acc2_mem[0]) || $isunknown(pred_mem[0]))
                 $fatal(1, "test vectors not loaded -- run vvp from the repo root");
 
@@ -152,6 +155,7 @@ module tb_network;
             $display("ALL TESTS PASSED");
         else
             $display("*** %0d FAIL(s) ***", fails);
+        $fflush();      // vvp here can crash on exit and lose unflushed output
         $finish;
     end
 

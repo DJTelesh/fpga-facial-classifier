@@ -43,8 +43,9 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from quantize import (Fmt, M_BITS, float_weights_path, int_weights_path,   # noqa: E402
-                      multiplier_and_shift, quantize_weights, round_half_up, save_if_changed)
+from quantize import (Fmt, M_BITS, dataset_name, float_weights_path, int_weights_path,   # noqa: E402
+                      load_dataset, multiplier_and_shift, print_confusion, quantize_weights,
+                      round_half_up, save_if_changed)
 
 ROOT = Path(__file__).resolve().parents[2]
 FMT = Fmt(8)
@@ -197,10 +198,13 @@ def main():
                     help="reads weights/<name>_float.npz, writes weights/<name>_int8.npz")
     args = ap.parse_args()
 
-    d = np.load(ROOT / "fer3.npz")
     f = dict(np.load(float_weights_path(args.name)))
+    data = dataset_name(f)
+    d = load_dataset(data)
     assert str(f.get("arch", "")) == "cnnC", "not a CNN-C weight file (train.py --arch cnnC)"
     q = quantize_cnn(f, d["x_train"])
+    if data != "fer3":
+        q["data"] = np.str_(data)          # gen_vectors_cnn / robustness read it
     path = int_weights_path(8, args.name)
     written = save_if_changed(path, q)
 
@@ -230,6 +234,8 @@ def main():
                         for k in ("c1_pool", "c2_pool", "c3_pool", "fc1_acc", "acc5"))
         print(f"  {split:<6} {(p_float == y).mean():>10.4f} {(p_int == y).mean():>10.4f}"
               f" {(p_float == p_int).mean():>8.4f}   {big}")
+    print()
+    print_confusion(d["y_val"], infer_int_cnn(d["x_val"], q), d["class_names"], f"{data} val, integer model")
 
 
 if __name__ == "__main__":

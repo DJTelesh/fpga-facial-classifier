@@ -43,7 +43,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gen_vectors import write_hex                                          # noqa: E402
-from quantize import int_weights_path                                      # noqa: E402
+from quantize import dataset_name, int_weights_path, load_dataset          # noqa: E402
 from quantize_cnn import CONV, LAYERS, FMT, conv3x3, infer_int_cnn, int_weights_sha256  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -73,9 +73,10 @@ def main():
     ap.add_argument("--name", default="fer3_cnnc", help="weights/<name>_int8.npz")
     args = ap.parse_args()
 
-    d = np.load(ROOT / "fer3.npz")
     wpath = int_weights_path(8, args.name)
     q = dict(np.load(wpath))
+    data = dataset_name(q)                  # fer3, or fer4 for a 4-class model
+    d = load_dataset(data)
     assert str(q.get("arch", "")) == "cnnC", f"{wpath.name} is not a CNN-C weight file"
     out = ROOT / "test_vectors" / args.name
     out.mkdir(parents=True, exist_ok=True)
@@ -130,17 +131,17 @@ def main():
     acc4 = int(q["fc1_b"][n]) + sum(int(wv) * av for wv, av in zip(q["fc1_w"][n], a3))
     assert acc4 == mid["fc1_acc"][0, n], "fc1 sum by hand disagrees"
     assert requant_by_hand(acc4, int(q["fc1_m"]), int(q["fc1_s"])) == mid["h"][0, n]
-    # fc2 and argmax: all three class sums, ties to the lowest index
+    # fc2 and argmax: every class sum, ties to the lowest index
     acc5 = [int(q["fc2_b"][c]) + sum(int(wv) * int(hv) for wv, hv in zip(q["fc2_w"][c], mid["h"][0]))
-            for c in range(3)]
+            for c in range(len(q["fc2_b"]))]
     assert acc5 == [int(v) for v in mid["acc5"][0]], "fc2 sums by hand disagree"
     assert acc5.index(max(acc5)) == pred[0], "argmax by hand disagrees"
 
-    data_sha = hashlib.sha256((ROOT / "fer3.npz").read_bytes()).hexdigest()
+    data_sha = hashlib.sha256((ROOT / f"{data}.npz").read_bytes()).hexdigest()
     ms = "".join(f"{n.upper() + '_M':<20}: {int(q[f'{n}_m'])}\n{n.upper() + '_S':<20}: {int(q[f'{n}_s'])}\n"
                  for n in LAYERS)
     (out / "manifest.txt").write_text(
-        f"dataset             : fer3.npz\n"
+        f"dataset             : {data}.npz\n"
         f"dataset sha256      : {data_sha}\n"
         f"weights             : weights/{wpath.name}\n"
         f"int weight sha256   : {int_weights_sha256(q)}\n"

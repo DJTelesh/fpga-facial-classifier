@@ -7,12 +7,19 @@
 // buffer in M10K -> 640 x 480 VGA (each stored pixel drawn 2 x 2).
 // The face box (centre 192 x 192 stored pixels) is reduced to the network's 48 x 48
 // input tile as the video arrives (tile_builder: 4 x 4 mean, luma 16-235 stretched to
-// 0-255). The tile is shown 2 x 2 per pixel in the top-left corner of the screen, and
-// the int8 network classifies each new tile (once per field, 50 or 60 times a second).
+// 0-255). The tile is shown 2 x 2 per pixel in the top-left corner of the screen.
+// Two int8 networks classify the tiles side by side, and SW[6] picks which one is shown.
+// Both have N_CLASSES classes: 4 (fer4: smiling, neutral, surprised, angry), or 3 with
+// fer3 weights (see the parameters):
+//   - network.sv, the dense network (MLP): every new tile, once per field (50 or 60 a
+//     second); one run takes 2.96 ms
+//   - cnn.sv, CNN-C: one run takes 33.5 ms, longer than a field, so it takes the first new
+//     tile after it finishes: every 2nd field with PAL (25 a second), every 3rd with NTSC
+//     (20 a second; 2 NTSC fields are 33.4 ms, just too short)
 //
 // Two clock domains: TD_CLK27 (from the decoder, with its data) for video in and tile
-// building; CLOCK_50 (board crystal) for the network, VGA and I2C. Crossings: the frame
-// buffer and both tile RAMs are dual-clock; the tile-ready tick goes through a
+// building; CLOCK_50 (board crystal) for the networks, VGA and I2C. Crossings: the frame
+// buffer and the three tile RAMs are dual-clock; the tile-ready tick goes through a
 // three-flip-flop synchroniser; each domain has its own reset synchroniser.
 //
 // The video_probe design runs inside unchanged: it resets and configures the decoder
@@ -22,22 +29,43 @@
 //   LEDR[0]    decoder configured, LEDR[1] configuration error, LEDR[2] video present,
 //   LEDR[9:3]  brightness bar
 // Added here:
+//   SW[5]      1: hide the expression icon (top-right corner: a face drawn in the class
+//                 colour, smiling / neutral / surprised / angry, see vga_out.sv)
+//   SW[6]      0: show the dense network's class, 1: show the CNN's class (face box
+//                 colour, expression icon and HEX0). Both networks run all the time.
 //   SW[7]      1: hide the face guides (magenta eye crosses and mouth bar in the box:
 //                 line the face up with them, see vga_out.sv)
-//   SW[8]      1: HEX0 shows the predicted class (blank until the first result),
-//                 HEX5-HEX1 blank
+//   SW[8]      1: HEX0 shows the class of the network SW[6] picks (blank until its first
+//                 result), HEX5 shows C when that is the CNN, HEX4-HEX1 blank
 //   SW[9]      1: colour bars instead of the camera (checks the VGA path on its own)
 //   Face-box frame colour: blue = no result yet, green = 0 smiling, white = 1 neutral,
-//   yellow = 2 surprised
+//   yellow = 2 surprised, red = 3 angry
 module video_vga #(
-    // Weight and bias files, relative to the Quartus project directory (hw/quartus):
-    // fer3_far, the dense network trained on shifted / contrast-changed faces, including
+    // Weight and bias files, relative to the Quartus project directory (hw/quartus).
+    // Dense network: fer4_far, trained on shifted / contrast-changed faces, including
     // faces down to 0.6x as big (further from the camera). Its M1 / S1 come from
-    // test_vectors/fer3_far/quant_params.svh (Quartus search path).
-    W1_FILE = "../../test_vectors/fer3_far/w1.hex",
-    B1_FILE = "../../test_vectors/fer3_far/b1.hex",
-    W2_FILE = "../../test_vectors/fer3_far/w2.hex",
-    B2_FILE = "../../test_vectors/fer3_far/b2.hex"
+    // test_vectors/fer4_far/quant_params.svh (Quartus search path).
+    W1_FILE = "../../test_vectors/fer4_far/w1.hex",
+    B1_FILE = "../../test_vectors/fer4_far/b1.hex",
+    W2_FILE = "../../test_vectors/fer4_far/w2.hex",
+    B2_FILE = "../../test_vectors/fer4_far/b2.hex",
+    // CNN: fer4_cnnc_far10, trained on faces down to 0.6x as big and shifted up to
+    // 10 pixels. Its M / S come from test_vectors/fer4_cnnc_far10/cnn_params.svh
+    // (Quartus search path).
+    C1_W_FILE  = "../../test_vectors/fer4_cnnc_far10/c1_w.hex",
+    C1_B_FILE  = "../../test_vectors/fer4_cnnc_far10/c1_b.hex",
+    C2_W_FILE  = "../../test_vectors/fer4_cnnc_far10/c2_w.hex",
+    C2_B_FILE  = "../../test_vectors/fer4_cnnc_far10/c2_b.hex",
+    C3_W_FILE  = "../../test_vectors/fer4_cnnc_far10/c3_w.hex",
+    C3_B_FILE  = "../../test_vectors/fer4_cnnc_far10/c3_b.hex",
+    FC1_W_FILE = "../../test_vectors/fer4_cnnc_far10/fc1_w.hex",
+    FC1_B_FILE = "../../test_vectors/fer4_cnnc_far10/fc1_b.hex",
+    FC2_W_FILE = "../../test_vectors/fer4_cnnc_far10/fc2_w.hex",
+    FC2_B_FILE = "../../test_vectors/fer4_cnnc_far10/fc2_b.hex",
+    // Classes of both networks: 4 = fer4 (+ angry). For the 3-class models set 3, use the
+    // fer3_far / fer3_cnnc_far10 files, and point the two Quartus search paths there.
+    // (Last in the list: parameters after a typed one would take its type, int.)
+    parameter int N_CLASSES = 4
 )(
     input  logic       CLOCK_50,
     input  logic [3:0] KEY,
@@ -121,7 +149,7 @@ module video_vga #(
         .wclk(TD_CLK27), .we(t_we), .waddr(t_addr), .wdata(t_data),
         .rclk(CLOCK_50), .raddr(taddr), .rdata(tdata));
 
-    // 4. Network (CLOCK_50): classify each finished tile
+    // 4. Dense network (CLOCK_50): classify each finished tile
     logic [11:0]       x_addr;          // network -> tile RAM: which pixel
     logic [7:0]        x_pix;           // tile RAM -> raw pixel, 0..255
     logic signed [7:0] x_data;          // pixel - 128, into the network
@@ -139,7 +167,8 @@ module video_vga #(
 
     assign x_data = {~x_pix[7], x_pix[6:0]};    // flipping bit 7 = pixel - 128, signed
 
-    network #(.W1_FILE(W1_FILE), .B1_FILE(B1_FILE), .W2_FILE(W2_FILE), .B2_FILE(B2_FILE)) net (
+    network #(.W1_FILE(W1_FILE), .B1_FILE(B1_FILE), .W2_FILE(W2_FILE), .B2_FILE(B2_FILE),
+              .N_CLASSES(N_CLASSES)) net (
         .clk(CLOCK_50), .rst_n(rst_sync[1]), .start(start), .x_data(x_data),
         .x_addr(x_addr), .pred(pred), .done(done));
 
@@ -168,25 +197,79 @@ module video_vga #(
         end
     end
 
-    // 5. HEX displays: SW[8] up = class on HEX0 (blank until the first result), down =
-    // video_probe readout. 7'h7F = all segments off (active low).
-    logic [6:0] c_hex0;
+    // 4b. CNN (CLOCK_50), on the same tiles, with its own copy of the tile. It starts on
+    // a new tile when it is idle (the same tick as the dense network). Only the first
+    // 2,304 cycles of a run (46 us) read the tile: cnn copies it into its own RAM, so the
+    // next field may rewrite the tile while the rest of the run (33.5 ms) goes on.
+    logic [11:0]       cnn_x_addr;      // CNN -> its tile RAM: which pixel
+    logic [7:0]        cnn_x_pix;       // tile RAM -> raw pixel, 0..255
+    logic signed [7:0] cnn_x_data;      // pixel - 128, into the CNN
+    logic [1:0]        cnn_pred;
+    logic              cnn_running, cnn_done, cnn_start;
+    logic              cnn_cls_valid;   // 0 until the CNN's first result
+    logic [1:0]        cnn_cls;         // the CNN's last predicted class
 
-    hex7seg hc (.value({2'b00, cls}), .seg(c_hex0));
+    frame_ram #(.DEPTH(TN * TN), .AW(12)) tile_cnn (
+        .wclk(TD_CLK27), .we(t_we), .waddr(t_addr), .wdata(t_data),
+        .rclk(CLOCK_50), .raddr(cnn_x_addr), .rdata(cnn_x_pix));
 
-    assign HEX0 = SW[8] ? (cls_valid ? c_hex0 : 7'h7F) : p_hex0;
+    assign cnn_x_data = {~cnn_x_pix[7], cnn_x_pix[6:0]};
+
+    cnn #(.C1_W_FILE(C1_W_FILE),   .C1_B_FILE(C1_B_FILE),
+          .C2_W_FILE(C2_W_FILE),   .C2_B_FILE(C2_B_FILE),
+          .C3_W_FILE(C3_W_FILE),   .C3_B_FILE(C3_B_FILE),
+          .FC1_W_FILE(FC1_W_FILE), .FC1_B_FILE(FC1_B_FILE),
+          .FC2_W_FILE(FC2_W_FILE), .FC2_B_FILE(FC2_B_FILE),
+          .N_CLASSES(N_CLASSES)) cnn_net (
+        .clk(CLOCK_50), .rst_n(rst_sync[1]), .start(cnn_start), .x_data(cnn_x_data),
+        .x_addr(cnn_x_addr), .pred(cnn_pred), .done(cnn_done));
+
+    always_ff @(posedge CLOCK_50) begin
+        if (!rst_sync[1]) begin
+            cnn_running   <= 0;
+            cnn_start     <= 0;
+            cnn_cls_valid <= 0;
+        end else begin
+            cnn_start <= 0;                                         // one-cycle pulse
+            if ((tile_tick_2 != tile_tick_3) && !cnn_running) begin // new tile, CNN idle
+                cnn_start   <= 1;
+                cnn_running <= 1;
+            end else if (cnn_done) begin                            // cnn_pred valid while done
+                cnn_running   <= 0;
+                cnn_cls       <= cnn_pred;
+                cnn_cls_valid <= 1;
+            end
+        end
+    end
+
+    // The class that is shown: SW[6] 0 = dense network, 1 = CNN
+    logic [1:0] show_cls;
+    logic       show_valid;
+
+    assign show_cls   = SW[6] ? cnn_cls       : cls;
+    assign show_valid = SW[6] ? cnn_cls_valid : cls_valid;
+
+    // 5. HEX displays: SW[8] up = the shown class on HEX0 (blank until its network's first
+    // result) and C on HEX5 when it is the CNN's; SW[8] down = video_probe readout.
+    // 7'h7F = all segments off (active low).
+    logic [6:0] c_hex0, c_hex5;
+
+    hex7seg hc  (.value({2'b00, show_cls}), .seg(c_hex0));
+    hex7seg hc5 (.value(4'hC), .seg(c_hex5));
+
+    assign HEX0 = SW[8] ? (show_valid ? c_hex0 : 7'h7F) : p_hex0;
     assign HEX1 = SW[8] ? 7'h7F : p_hex1;
     assign HEX2 = SW[8] ? 7'h7F : p_hex2;
     assign HEX3 = SW[8] ? 7'h7F : p_hex3;
     assign HEX4 = SW[8] ? 7'h7F : p_hex4;
-    assign HEX5 = SW[8] ? 7'h7F : p_hex5;
+    assign HEX5 = SW[8] ? (SW[6] ? c_hex5 : 7'h7F) : p_hex5;
 
     // 6. Frame buffer, tile and class -> VGA (CLOCK_50)
     vga_out #(.W(W), .H(H), .BOX_R0(BOX_R0), .BOX_C0(BOX_C0), .BOX_SIDE(BOX_SIDE),
               .TN(TN), .THUMB_X(16), .THUMB_Y(16)) vga (
-        .clk(CLOCK_50), .rst_n(rst_sync[1]), .test_pattern(SW[9]), .guides(!SW[7]),
+        .clk(CLOCK_50), .rst_n(rst_sync[1]), .test_pattern(SW[9]), .guides(!SW[7]), .icon(!SW[5]),
         .raddr(raddr), .rdata(rdata), .taddr(taddr), .tdata(tdata),
-        .cls(cls), .cls_valid(cls_valid),
+        .cls(show_cls), .cls_valid(show_valid),
         .VGA_R(VGA_R), .VGA_G(VGA_G), .VGA_B(VGA_B), .VGA_CLK(VGA_CLK),
         .VGA_HS(VGA_HS), .VGA_VS(VGA_VS), .VGA_BLANK_N(VGA_BLANK_N),
         .VGA_SYNC_N(VGA_SYNC_N));

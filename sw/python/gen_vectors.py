@@ -14,7 +14,8 @@ from pathlib import Path
 
 import numpy as np
 
-from quantize import Fmt, infer_int, int_weights_path, int_weights_sha256   # golden model
+from quantize import (Fmt, dataset_name, infer_int, int_weights_path,  # golden model
+                      int_weights_sha256, load_dataset)
 
 ROOT = Path(__file__).resolve().parents[2]
 N_IMAGES = 4                            # how many validation images to dump
@@ -36,9 +37,10 @@ def main():
     args = ap.parse_args()
 
     fmt = Fmt(args.bits)
-    d = np.load(ROOT / "fer3.npz")
     wpath = int_weights_path(fmt.bits, args.name)
     q = dict(np.load(wpath))
+    data = dataset_name(q)                  # fer3, or fer4 for a 4-class model
+    d = load_dataset(data)
     assert "arch" not in q, f"{wpath.name} is a CNN: use gen_vectors_cnn.py"
     assert int(q["bits"]) == fmt.bits, f"{wpath.name} was not quantized to {fmt.bits} bits"
 
@@ -96,9 +98,9 @@ def main():
 
     # Record which data and weights these vectors belong to (contract section 8).
     # Same fingerprints quantize.py prints and the contract records.
-    data_sha = hashlib.sha256((ROOT / "fer3.npz").read_bytes()).hexdigest()
+    data_sha = hashlib.sha256((ROOT / f"{data}.npz").read_bytes()).hexdigest()
     (out / "manifest.txt").write_text(
-        f"dataset             : fer3.npz\n"
+        f"dataset             : {data}.npz\n"
         f"dataset sha256      : {data_sha}\n"
         f"weights             : weights/{wpath.name}\n"
         f"int weight sha256   : {int_weights_sha256(q)}\n"

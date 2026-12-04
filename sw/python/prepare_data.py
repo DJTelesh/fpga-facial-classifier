@@ -45,6 +45,15 @@ CLASS_MAP = [
     (5, 2, "surprised"),
 ]
 
+# Extension (not part of the frozen contract): --classes 4 adds angry as class 3 and
+# writes fer4.npz. Its first three classes are exactly fer3.npz's images (same split,
+# same selection); angry is drawn with its own generator (EXTRA_SEED), balanced to the
+# same count, so fer3 and fer4 results can be compared on the same pictures.
+EXTRA_CLASS_MAP = [
+    (0, 3, "angry"),
+]
+EXTRA_SEED = 5000
+
 TILE = 48
 N_PIXELS = TILE * TILE  # 2304
 
@@ -156,22 +165,58 @@ def build_subset(pixels, labels, usage, balance=True):
     return out
 
 
+def add_extra_classes(data, pixels, labels, usage):
+    """fer4: append the EXTRA_CLASS_MAP classes to the fer3 subset, each balanced to the
+    fer3 per-class count of its split, then reshuffle. fer3's own images are untouched."""
+    rng = np.random.default_rng(EXTRA_SEED)
+    split_names = {"train": "Training", "val": "PublicTest", "test": "PrivateTest"}
+    n_base = len(CLASS_MAP)
+    print("=" * 68)
+    print(f"Extra classes {[n for _f, _p, n in EXTRA_CLASS_MAP]} (seed={EXTRA_SEED})")
+    print("=" * 68)
+    for key, usage_name in split_names.items():
+        x, y = data[f"x_{key}"], data[f"y_{key}"]
+        n = len(y) // n_base                       # balanced: the fer3 count per class
+        xs, ys = [x], [y]
+        for fer_lab, proj_idx, _name in EXTRA_CLASS_MAP:
+            idx = np.flatnonzero((labels == fer_lab) & (usage == usage_name))
+            assert len(idx) >= n, f"{_name} has only {len(idx)} {usage_name} images, need {n}"
+            xs.append(pixels[rng.permutation(idx)[:n]])
+            ys.append(np.full(n, proj_idx, dtype=np.int64))
+        x, y = np.concatenate(xs), np.concatenate(ys)
+        perm = rng.permutation(len(y))
+        data[f"x_{key}"], data[f"y_{key}"] = x[perm], y[perm]
+        names = [nm for _f, _p, nm in CLASS_MAP + EXTRA_CLASS_MAP]
+        counts = {nm: int((y == k).sum()) for k, nm in enumerate(names)}
+        print(f"{key:<6} ({usage_name:<11}) n={len(y):>6}   {counts}")
+    print()
+    return data
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--csv", required=True, help="path to fer2013.csv")
     ap.add_argument("--out", default="fer3.npz")
     ap.add_argument("--no-balance", action="store_true",
                     help="keep natural class proportions instead of subsampling")
+    ap.add_argument("--classes", type=int, default=3, choices=(3, 4),
+                    help="3: the contract's fer3 (default); 4: fer3 + angry (write it as fer4.npz)")
     args = ap.parse_args()
 
     pixels, labels, usage = load_csv(args.csv)
     audit(labels, usage, pixels)
     data = build_subset(pixels, labels, usage, balance=not args.no_balance)
+    class_map = CLASS_MAP
+    if args.classes == 4:
+        assert not args.no_balance, "--classes 4 builds on the balanced fer3 subset"
+        data = add_extra_classes(data, pixels, labels, usage)
+        class_map = CLASS_MAP + EXTRA_CLASS_MAP
+        data["extra_seed"] = np.array(EXTRA_SEED)
 
     # Record what produced this file.
     data["seed"] = np.array(SEED)
-    data["class_names"] = np.array([n for _f, _p, n in CLASS_MAP])
-    data["fer_labels"] = np.array([f for f, _p, _n in CLASS_MAP])
+    data["class_names"] = np.array([n for _f, _p, n in class_map])
+    data["fer_labels"] = np.array([f for f, _p, _n in class_map])
 
     np.savez_compressed(args.out, **data)
 

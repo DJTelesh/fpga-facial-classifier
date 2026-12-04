@@ -33,7 +33,7 @@ import numpy as np
 from PIL import Image, ImageFilter
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from quantize import infer_int, int_weights_path   # noqa: E402  (golden model)
+from quantize import dataset_name, infer_int, int_weights_path, load_dataset   # noqa: E402  (golden model)
 from quantize_cnn import infer_int_cnn              # noqa: E402  (golden model, CNN)
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -133,9 +133,12 @@ def main():
                     help="models: weights/<name>_int8.npz (default fer3)")
     args = ap.parse_args()
 
-    d = np.load(ROOT / "fer3.npz")
-    names = [str(n)[:4] for n in d["class_names"]]
     models = {n: dict(np.load(int_weights_path(8, n))) for n in args.names}
+    datas = {dataset_name(q) for q in models.values()}
+    assert len(datas) == 1, f"models trained on different datasets {datas}: compare one at a time"
+    d = load_dataset(datas.pop())
+    names = [str(n)[:4] for n in d["class_names"]]
+    k = len(names)                          # 3 (fer3) or 4 (fer4)
 
     col = 28
     print(f"{'validation images (1,245) / generated tiles':<34}"
@@ -148,7 +151,7 @@ def main():
         row = f"{label:<34}"
         for n, q in models.items():
             p = predict(q, imgs)
-            share = np.bincount(p, minlength=3) / len(p)
+            share = np.bincount(p, minlength=k) / len(p)
             acc = f"{(p == y).mean():.3f}" if y is not None else "  -  "
             if len(p) == 1:         # one flat tile: just the class
                 row += f"{names[int(p[0])]:>{col}}"
@@ -159,7 +162,7 @@ def main():
             if label.startswith("far"):
                 far_acc[n].setdefault(label.split()[2], []).append((p == y).mean())
             if label == "aligned":
-                confusion[n] = np.zeros((3, 3), int)
+                confusion[n] = np.zeros((k, k), int)
                 np.add.at(confusion[n], (y, p), 1)
         print(row)
 
@@ -171,8 +174,8 @@ def main():
         print(f"  zoom {f}{'':<23}" + "".join(f"{np.mean(far_acc[n][f]):>{col}.3f}" for n in models))
     print("\nconfusion, aligned (rows true, columns predicted: " + " / ".join(names) + ")")
     for n in models:
-        print(f"  {n}: " + "   ".join(f"{names[i]} {confusion[n][i]}" for i in range(3)))
-    print("chance = 0.333")
+        print(f"  {n}: " + "   ".join(f"{names[i]} {confusion[n][i]}" for i in range(k)))
+    print(f"chance = {1 / k:.3f}")
 
 
 if __name__ == "__main__":

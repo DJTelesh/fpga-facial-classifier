@@ -8,11 +8,14 @@
 // quant_params.svh is found through the include path: -I test_vectors in Icarus,
 // a search path to ../../test_vectors in Quartus. The default file paths are
 // relative to the repo root; a Quartus top level overrides them with ../../ paths.
+// N_CLASSES: 3 (fer3: smiling, neutral, surprised) or 4 (fer4: + angry); the weight
+// files must match it. pred stays 2 bits either way.
 module network #(
     W1_FILE = "test_vectors/w1.hex",
     B1_FILE = "test_vectors/b1.hex",
     W2_FILE = "test_vectors/w2.hex",
-    B2_FILE = "test_vectors/b2.hex"
+    B2_FILE = "test_vectors/b2.hex",
+    parameter int N_CLASSES = 3
     )
     (
     input logic clk,
@@ -21,7 +24,7 @@ module network #(
     input logic signed [7:0] x_data, // image word at x_addr, one cycle later
 
     output logic [11:0] x_addr,      // which of the 2304 image words layer 1 wants
-    output logic [1:0]  pred,        // 0, 1 or 2; valid while done is high and after
+    output logic [1:0]  pred,        // 0 .. N_CLASSES-1; valid while done is high and after
     output logic        done         // high for one cycle when pred is ready
 );
 
@@ -64,10 +67,10 @@ module network #(
         .wen(h_valid), .waddr(h_idx), .wdata(h),
         .raddr(h_addr), .rdata(h_data));
 
-    // ---- layer 2: 64 -> 3 ----
+    // ---- layer 2: 64 -> N_CLASSES ----
     // Starts on l1_done. The last h is written into the RAM at the end of that
     // same cycle, and layer 2's first read is at least two cycles later.
-    dense_layer #(.N_IN(64), .N_OUT(3), .W_FILE(W2_FILE), .B_FILE(B2_FILE)) layer2 (
+    dense_layer #(.N_IN(64), .N_OUT(N_CLASSES), .W_FILE(W2_FILE), .B_FILE(B2_FILE)) layer2 (
         .clk(clk), .rst_n(rst_n),
         .start(l1_done),
         .x_addr(h_addr), .x_data(h_data),
