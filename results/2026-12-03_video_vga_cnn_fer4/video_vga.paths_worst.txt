@@ -1,0 +1,133 @@
+----------------
+; Command Info ;
+----------------
+Report Timing: Found 1 setup paths (0 violated).  Worst case slack is 5.199 
+
+Tcl Command:
+    report_timing -setup -file output_files/video_vga.paths_worst.txt -to_clock [get_clocks {CLOCK_50}] -npaths 1 -detail full_path
+
+Options:
+    -to_clock [get_clocks {CLOCK_50}] 
+    -setup 
+    -npaths 1 
+    -detail full_path 
+    -file {output_files/video_vga.paths_worst.txt} 
+
+Delay Model:
+    Slow 1100mV 0C Model
+
++---------------------------------------------------------------------------------------------------------------------------+
+; Summary of Paths                                                                                                          ;
++-------+------------------+--------------------------+--------------+-------------+--------------+------------+------------+
+; Slack ; From Node        ; To Node                  ; Launch Clock ; Latch Clock ; Relationship ; Clock Skew ; Data Delay ;
++-------+------------------+--------------------------+--------------+-------------+--------------+------------+------------+
+; 5.199 ; vga_out:vga|v[6] ; vga_out:vga|icon_rgb[10] ; CLOCK_50     ; CLOCK_50    ; 20.000       ; -0.072     ; 14.559     ;
++-------+------------------+--------------------------+--------------+-------------+--------------+------------+------------+
+
+Path #1: Setup slack is 5.199 
+===============================================================================
++-----------------------------------------------+
+; Path Summary                                  ;
++--------------------+--------------------------+
+; Property           ; Value                    ;
++--------------------+--------------------------+
+; From Node          ; vga_out:vga|v[6]         ;
+; To Node            ; vga_out:vga|icon_rgb[10] ;
+; Launch Clock       ; CLOCK_50                 ;
+; Latch Clock        ; CLOCK_50                 ;
+; Data Arrival Time  ; 18.391                   ;
+; Data Required Time ; 23.590                   ;
+; Slack              ; 5.199                    ;
++--------------------+--------------------------+
+
++------------------------------------------------------------------------------------+
+; Statistics                                                                         ;
++------------------------+--------+-------+-------------+------------+-------+-------+
+; Property               ; Value  ; Count ; Total Delay ; % of Total ; Min   ; Max   ;
++------------------------+--------+-------+-------------+------------+-------+-------+
+; Setup Relationship     ; 20.000 ;       ;             ;            ;       ;       ;
+; Clock Skew             ; -0.072 ;       ;             ;            ;       ;       ;
+; Data Delay             ; 14.559 ;       ;             ;            ;       ;       ;
+; Number of Logic Levels ;        ; 8     ;             ;            ;       ;       ;
+; Physical Delays        ;        ;       ;             ;            ;       ;       ;
+;  Arrival Path          ;        ;       ;             ;            ;       ;       ;
+;   Clock                ;        ;       ;             ;            ;       ;       ;
+;    IC                  ;        ; 3     ; 2.465       ; 64         ; 0.000 ; 2.118 ;
+;    Cell                ;        ; 3     ; 1.367       ; 36         ; 0.283 ; 0.669 ;
+;   Data                 ;        ;       ;             ;            ;       ;       ;
+;    IC                  ;        ; 10    ; 5.131       ; 35         ; 0.000 ; 1.202 ;
+;    Cell                ;        ; 11    ; 9.428       ; 65         ; 0.000 ; 3.262 ;
+;    uTco                ;        ; 1     ; 0.000       ; 0          ; 0.000 ; 0.000 ;
+;  Required Path         ;        ;       ;             ;            ;       ;       ;
+;   Clock                ;        ;       ;             ;            ;       ;       ;
+;    IC                  ;        ; 3     ; 2.088       ; 61         ; 0.000 ; 1.757 ;
+;    Cell                ;        ; 3     ; 1.309       ; 39         ; 0.264 ; 0.669 ;
++------------------------+--------+-------+-------------+------------+-------+-------+
+Note: Negative delays are omitted from totals when calculating percentages
+
++----------------------------------------------------------------------------------------------+
+; Data Arrival Path                                                                            ;
++----------+---------+----+------+--------+---------------------+------------------------------+
+; Total    ; Incr    ; RF ; Type ; Fanout ; Location            ; Element                      ;
++----------+---------+----+------+--------+---------------------+------------------------------+
+; 0.000    ; 0.000   ;    ;      ;        ;                     ; launch edge time             ;
+; 3.832    ; 3.832   ;    ;      ;        ;                     ; clock path                   ;
+;   0.000  ;   0.000 ;    ;      ;        ;                     ; source latency               ;
+;   0.000  ;   0.000 ;    ;      ; 1      ; PIN_AF14            ; CLOCK_50                     ;
+;   0.000  ;   0.000 ; RR ; IC   ; 1      ; IOIBUF_X32_Y0_N1    ; CLOCK_50~input|i             ;
+;   0.669  ;   0.669 ; RR ; CELL ; 1      ; IOIBUF_X32_Y0_N1    ; CLOCK_50~input|o             ;
+;   1.016  ;   0.347 ; RR ; IC   ; 1      ; CLKCTRL_G4          ; CLOCK_50~inputCLKENA0|inclk  ;
+;   1.299  ;   0.283 ; RR ; CELL ; 1711   ; CLKCTRL_G4          ; CLOCK_50~inputCLKENA0|outclk ;
+;   3.417  ;   2.118 ; RR ; IC   ; 1      ; FF_X33_Y55_N2       ; vga|v[6]|clk                 ;
+;   3.832  ;   0.415 ; RR ; CELL ; 1      ; FF_X33_Y55_N2       ; vga_out:vga|v[6]             ;
+; 18.391   ; 14.559  ;    ;      ;        ;                     ; data path                    ;
+;   3.832  ;   0.000 ;    ; uTco ; 1      ; FF_X33_Y55_N2       ; vga_out:vga|v[6]             ;
+;   3.832  ;   0.000 ; FF ; CELL ; 30     ; FF_X33_Y55_N2       ; vga|v[6]|q                   ;
+;   4.343  ;   0.511 ; FF ; IC   ; 1      ; LABCELL_X33_Y55_N27 ; vga|Add9~1|datab             ;
+;   4.859  ;   0.516 ; FF ; CELL ; 20     ; LABCELL_X33_Y55_N27 ; vga|Add9~1|combout           ;
+;   5.656  ;   0.797 ; FF ; IC   ; 18     ; DSP_X32_Y55_N0      ; vga|Mult6~mac|by[6]          ;
+;   8.542  ;   2.886 ; FF ; CELL ; 2      ; DSP_X32_Y55_N0      ; vga|Mult6~mac|resulta[7]     ;
+;   9.622  ;   1.080 ; FF ; IC   ; 17     ; DSP_X32_Y53_N0      ; vga|Mult10~8|ay[7]           ;
+;   12.884 ;   3.262 ; FF ; CELL ; 1      ; DSP_X32_Y53_N0      ; vga|Mult10~8|resulta[12]     ;
+;   14.086 ;   1.202 ; FF ; IC   ; 2      ; LABCELL_X31_Y53_N12 ; vga|Add16~65|datac           ;
+;   14.835 ;   0.749 ; FF ; CELL ; 1      ; LABCELL_X31_Y53_N12 ; vga|Add16~65|cout            ;
+;   14.835 ;   0.000 ; FF ; IC   ; 2      ; LABCELL_X31_Y53_N15 ; vga|Add16~53|cin             ;
+;   14.988 ;   0.153 ; FF ; CELL ; 1      ; LABCELL_X31_Y53_N15 ; vga|Add16~53|sumout          ;
+;   15.830 ;   0.842 ; FF ; IC   ; 1      ; LABCELL_X30_Y51_N30 ; vga|LessThan47~1|datac       ;
+;   16.310 ;   0.480 ; FF ; CELL ; 1      ; LABCELL_X30_Y51_N30 ; vga|LessThan47~1|combout     ;
+;   16.452 ;   0.142 ; FF ; IC   ; 1      ; LABCELL_X30_Y51_N36 ; vga|LessThan47~2|datab       ;
+;   16.983 ;   0.531 ; FR ; CELL ; 1      ; LABCELL_X30_Y51_N36 ; vga|LessThan47~2|combout     ;
+;   17.355 ;   0.372 ; RR ; IC   ; 1      ; LABCELL_X31_Y51_N18 ; vga|Mux0~0|datab             ;
+;   17.895 ;   0.540 ; RF ; CELL ; 3      ; LABCELL_X31_Y51_N18 ; vga|Mux0~0|combout           ;
+;   18.080 ;   0.185 ; FF ; IC   ; 1      ; LABCELL_X31_Y51_N9  ; vga|icon_rgb_d[10]~1|dataf   ;
+;   18.168 ;   0.088 ; FR ; CELL ; 1      ; LABCELL_X31_Y51_N9  ; vga|icon_rgb_d[10]~1|combout ;
+;   18.168 ;   0.000 ; RR ; IC   ; 1      ; FF_X31_Y51_N11      ; vga|icon_rgb[10]|d           ;
+;   18.391 ;   0.223 ; RR ; CELL ; 1      ; FF_X31_Y51_N11      ; vga_out:vga|icon_rgb[10]     ;
++----------+---------+----+------+--------+---------------------+------------------------------+
+
++-------------------------------------------------------------------------------------------+
+; Data Required Path                                                                        ;
++----------+---------+----+------+--------+------------------+------------------------------+
+; Total    ; Incr    ; RF ; Type ; Fanout ; Location         ; Element                      ;
++----------+---------+----+------+--------+------------------+------------------------------+
+; 20.000   ; 20.000  ;    ;      ;        ;                  ; latch edge time              ;
+; 23.760   ; 3.760   ;    ;      ;        ;                  ; clock path                   ;
+;   20.000 ;   0.000 ;    ;      ;        ;                  ; source latency               ;
+;   20.000 ;   0.000 ;    ;      ; 1      ; PIN_AF14         ; CLOCK_50                     ;
+;   20.000 ;   0.000 ; RR ; IC   ; 1      ; IOIBUF_X32_Y0_N1 ; CLOCK_50~input|i             ;
+;   20.669 ;   0.669 ; RR ; CELL ; 1      ; IOIBUF_X32_Y0_N1 ; CLOCK_50~input|o             ;
+;   21.000 ;   0.331 ; RR ; IC   ; 1      ; CLKCTRL_G4       ; CLOCK_50~inputCLKENA0|inclk  ;
+;   21.264 ;   0.264 ; RR ; CELL ; 1711   ; CLKCTRL_G4       ; CLOCK_50~inputCLKENA0|outclk ;
+;   23.021 ;   1.757 ; RR ; IC   ; 1      ; FF_X31_Y51_N11   ; vga|icon_rgb[10]|clk         ;
+;   23.397 ;   0.376 ; RR ; CELL ; 1      ; FF_X31_Y51_N11   ; vga_out:vga|icon_rgb[10]     ;
+;   23.760 ;   0.363 ;    ;      ;        ;                  ; clock pessimism removed      ;
+; 23.590   ; -0.170  ;    ;      ;        ;                  ; clock uncertainty            ;
+; 23.590   ; 0.000   ;    ; uTsu ; 1      ; FF_X31_Y51_N11   ; vga_out:vga|icon_rgb[10]     ;
++----------+---------+----+------+--------+------------------+------------------------------+
+
+----------------------------
+; Extra Fitter Information ;
+----------------------------
+HTML report is unavailable in plain text report export.
+
+

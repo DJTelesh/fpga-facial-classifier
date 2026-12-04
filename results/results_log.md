@@ -971,3 +971,227 @@ Not a measurement: the design issue met while connecting the network to the vide
   - Chosen on validation; the test set was run once.
   - The smaller-face test pads with a flat mean, while a real background is busier.
   - Software and simulation only; not yet evaluated on the board.
+
+## 2026-12-03 — CNN-C retrained on smaller and shifted faces: fer3_cnnc_far10 (software)
+- Why: fer3_cnnc was trained with fer3_aug's augmentation only (±6 px, 0.85–1.15×). For
+  the MLP, smaller faces were nearly free (fer3_far). A CNN should also absorb wider
+  shifts, which cost the MLP 6–7 points.
+- Variants: int8, validation, seed 0, 200 epochs, `train.py --arch cnnC --augment` plus
+  the flags below. Shift columns: mean of the 4 directions.
+
+  | Training | aligned | shift 8 px | shift 10 px | shift 12 px | zoom 0.7 | zoom 0.6 | zoom 0.7 + 6 px | recall smil / neut / surp |
+  |---|---|---|---|---|---|---|---|---|
+  | fer3_cnnc (as before) | 0.849 | 0.792 | 0.751 | 0.684 | 0.722 | 0.609 | 0.676 | 0.85 / 0.83 / 0.87 |
+  | --zoom-out 0.6 (fer3_cnnc_far) | 0.841 | 0.784 | 0.721 | 0.655 | 0.715 | 0.690 | 0.738 | 0.81 / 0.85 / 0.86 |
+  | --zoom-out 0.6 --shift 10 (fer3_cnnc_far10) | 0.855 | 0.822 | 0.804 | 0.770 | 0.760 | 0.670 | 0.769 | 0.84 / 0.82 / 0.90 |
+
+- Reading: unlike the MLP, the CNN loses nothing aligned with wider shifts and gains
+  5–9 points at 10–12 px off. Only zoom 0.6 is better without the wider shifts.
+- Chosen: fer3_cnnc_far10. `python sw/python/train.py --arch cnnC --augment --epochs 200
+  --name fer3_cnnc_far10 --zoom-out 0.6 --shift 10`; kept epoch 199 (float val 0.8562).
+  - Int8 (quantize_cnn.py): val 0.8554, test 0.8542 (float 0.8566); int / float
+    agreement 0.9815 val, 0.9872 test.
+  - Requantize: c1 (acc × 31875) >> 24, c2 × 32052 >> 22, c3 × 18131 >> 21, fc1 × 27994
+    >> 23. Worst-case accumulators 26–27 bits (ACC_WIDTH 32). sha256 (int data)
+    220a6bf85881060f0954c91af275f9014878daac482ebb0654d67b1d52e05afd.
+  - Confusion, aligned (rows true): smiling 350 / 48 / 17, neutral 47 / 341 / 27,
+    surprised 22 / 19 / 374.
+  - No face: uniform noise → neutral 0.79; flat grey 40–255 → neutral, 0 → surprised.
+  - Vectors: test_vectors/fer3_cnnc_far10/ (`gen_vectors_cnn.py --name fer3_cnnc_far10`).
+- Caveats: one seed per variant; chosen on validation; test run once.
+
+## 2026-12-03 — CNN-C in RTL: conv_layer.sv and cnn.sv, bit-exact (SIMULATED)
+- conv_layer.sv: 3×3 convolution (zero padding) and 2×2 max-pool with one MAC.
+  Per output: 4 × (9 × C_IN + 3) + 1 cycles (bias, products, last product lands, compare
+  into the max; then 1 to output). The raw sums are pooled before requantizing (exact,
+  contract 10.3).
+- cnn.sv: network.sv's ports. Copies the 48×48 image into its own RAM (2,304 cycles),
+  then c1 → c2 → c3 → fc1 → fc2 → argmax, each with its requant and RAM (in 2,304, a1
+  4,608, a2 2,304, a3 1,152, h 64 words). N_CLASSES parameter (default 3).
+- Cycles, 3 classes:
+
+  | Block | Cycles | MACs |
+  |---|---|---|
+  | copy image | 2,304 | 0 |
+  | c1 (1 → 8, 48×48) | 225,792 | 165,888 |
+  | c2 (8 → 16, 24×24) | 693,504 | 663,552 |
+  | c3 (16 → 32, 12×12) | 678,528 | 663,552 |
+  | fc1 (1152 → 64) | 73,920 | 73,728 |
+  | fc2 (64 → 3) + hand-offs | 208 | 192 |
+  | **Total** | **1,674,256 (33.49 ms at 50 MHz)** | **1,566,912 (93.6% of cycles)** |
+
+  Each class adds 67 cycles (4 classes: 1,674,323).
+- tb_conv_layer: layers 1–3 × images 0–3 against the golden values, for fer3_cnnc and
+  fer3_cnnc_far10: every value matches (24 runs).
+- tb_cnn (fer3_cnnc_far10): 4 images, classes and all sums match infer_int_cnn, 1,674,256
+  cycles each; a second start mid-run is ignored. Sums: img0 [−3058, 4154, −4540] → 1,
+  img1 [−1751, 3330, −2460] → 1, img2 [−3543, −1696, 3842] → 2, img3 [9261, −2597,
+  −11206] → 0.
+
+## 2026-12-03 — MLP and CNN-C side by side on the board, SW6 (ON HARDWARE)
+- Config: video_vga keeps the MLP (fer3_far) on every tile. CNN-C (fer3_cnnc_far10)
+  reads its own tile copy (tile_cnn). When idle, it starts on the next finished tile and
+  copies it in the first 2,304 cycles (46 µs). The run takes 33.5 ms, so a CNN result
+  comes every 2nd field on PAL (20 ms) and every 3rd on NTSC (16.7 ms).
+  - Input: pixel − 128 by flipping the pixel's top bit.
+  - SW6 down shows the MLP, up the CNN (box colour, HEX0; HEX5 shows "C").
+- Simulation, tb_video_classify (PAL and NTSC): every check passes, including no tile
+  write during the CNN's copy. check_classify.py: every MLP and CNN run matches the
+  golden models exactly. CNN, PAL: [−1478, 726, −156] then [−3332, 4499, −4643].
+- Quartus, first fit: the CNN's 1,152-word a3 RAM was built from flip-flops (6,795 ALMs,
+  11,334 registers, 322 M10K), with no warning that mattered.
+  - Fix: `(* ramstyle = "M10K" *)` in ram.sv. Refit: 2,968 ALMs, 2,334 registers,
+    324 / 397 M10K, 18 / 87 DSP.
+  - Setup slack CLOCK_50 6.779 ns (75.78 MHz), TD_CLK27 21.578 ns; hold ≥ 0.129 ns.
+  - tb_cnn re-run with the fix: passes.
+- Programmed over JTAG. Live, the user: the CNN "works and it is sooooo good". No live
+  accuracy was measured.
+
+## 2026-12-03 — Expression icon in the top right, SW5 (ON HARDWARE)
+- vga_out draws a 96×96 face at (528, 16), mirroring the tile thumbnail at the top left:
+  smiling (arc), neutral (two eyes and a flat line), surprised (open "O"). Filled with
+  the face box's colour (blue until the first result); black features. SW5 up hides it.
+- Geometry in doubled coordinates (X = 2x − 95), so every shape is symmetric; circles
+  and ellipses from squares. Output registered.
+- Simulation, tb_video_vga (PAL and NTSC): frames pixel-exact against a real-number
+  model, each class and icon off; frames inspected visually.
+- Quartus (3 classes + icon): 3,053 ALMs, 324 M10K, 27 DSP (+9, for the squares). Setup
+  slack CLOCK_50 4.773 ns (66.23 MHz): the icon's arithmetic became the critical path.
+- Programmed; works live.
+
+## 2026-12-03 — Fourth class, angry: fer4 (software, simulation, ON HARDWARE)
+- Data: `prepare_data.py --classes 4` builds fer4.npz: fer3.npz's exact images plus
+  FER-2013's angry faces (label 0), split by their own generator (EXTRA_SEED 5000):
+  3,171 / 415 / 416. sha256 01a5c5fa4dcd176573112adde208dfd569be586bc99059f67869091afadeb83f.
+  - FER-2013 CSV: the Hugging Face mirror torchvision uses (JimmyUnleashed/FER-2013,
+    fer2013.tar.gz, md5 ca95d94fe42f6ce65aaae694d18c628a). Proven genuine: it rebuilds
+    fer3.npz with every array identical.
+- Code: N_CLASSES parameter in network.sv and cnn.sv (default 3; video_vga 4). The Python
+  scripts read the dataset from a "data" entry in the weights file; the fer3 pipeline
+  regenerates identical files.
+- Models (int8, validation unless stated):
+
+  | Model | Flags (`train.py --augment --epochs 200 --data fer4 ...`) | Epoch | val float / int8 | test int8 | recall smil / neut / surp / angry |
+  |---|---|---|---|---|---|
+  | fer4_far (MLP) | --zoom-out 0.6 --name fer4_far | 161 | 0.550 / 0.551 | 0.566 | 0.61 / 0.49 / 0.72 / 0.39 |
+  | fer4_cnnc_far10 (CNN) | --arch cnnC --zoom-out 0.6 --shift 10 --name fer4_cnnc_far10 | 190 | 0.754 / 0.748 | 0.770 | 0.80 / 0.67 / 0.86 / 0.66 |
+
+  - CNN confusion (rows true; smil / neut / surp / angry): smiling 333 / 39 / 21 / 22,
+    neutral 43 / 279 / 34 / 59, surprised 14 / 23 / 357 / 21, angry 21 / 90 / 32 / 272.
+  - Quantization: MLP (acc1 × 21689) >> 27, sha256 dd3834f4a0eacc103566ee1cb7f27417a2a1107d88fcdd2b4bdf677b9db38d7e.
+    CNN c1 × 17041 >> 23, c2 × 19139 >> 22, c3 × 17523 >> 21, fc1 × 26961 >> 23,
+    sha256 9c8510ae24cf17aaa113906d68b30f40cc82c30e6997e8b50149606a32507f5f.
+- Hardware: video_vga loads test_vectors/fer4_far/ and fer4_cnnc_far10/. Cycles: MLP
+  147,917, CNN 1,674,323 (+67 per class). Angry: red box; icon with slanted brows and a
+  frown.
+- Simulation:
+  - tb_video_classify (PAL and NTSC): every check passes. check_classify: every run
+    matches. PAL MLP [−2217, −569, −1745, −1439] then [386, 562, 553, 657]; CNN [−1313,
+    −404, 1856, −2166] then [−7392, 3124, 1004, −875].
+  - The first runs failed only because the testbench's 7-segment table had no "3";
+    fixed in the testbench.
+  - tb_video_vga: all 4 icons pixel-exact.
+  - 3-class regression (tb_network, tb_cnn, quantize, gen_vectors): unchanged.
+- Quartus: 3,139 ALMs, 2,346 registers, 324 / 397 M10K, 28 / 87 DSP. Worst setup slack
+  CLOCK_50 5.199 ns (68.09 MHz at slow 85C), TD_CLK27 20.368 ns; hold ≥ 0.132 ns.
+  Reports in results/2026-12-03_video_vga_cnn_fer4/.
+- Programmed; works live. Angry is weaker than the other three (next entry).
+
+## 2026-12-03 — Angry weaker live: analysis (software; no change made)
+- Recall by class, int8 CNN (fer4_cnnc_far10), validation:
+
+  | Case | smiling | neutral | surprised | angry |
+  |---|---|---|---|---|
+  | aligned | 0.802 | 0.672 | 0.860 | 0.655 |
+  | zoom 0.8 | 0.682 | 0.583 | 0.754 | 0.682 |
+  | zoom 0.7 | 0.740 | 0.547 | 0.752 | 0.622 |
+  | zoom 0.6 | 0.624 | 0.578 | 0.590 | 0.513 |
+  | shift 6 px right | 0.771 | 0.723 | 0.872 | 0.617 |
+  | shift 6 px down | 0.776 | 0.619 | 0.863 | 0.607 |
+  | zoom 0.7 + 6 px right | 0.778 | 0.696 | 0.670 | 0.547 |
+
+- Offset D added to the angry score (fc2_b[3] + D), validation:
+
+  | D | accuracy | angry recall | neutral recall | neutral → angry |
+  |---|---|---|---|---|
+  | 0 | 0.748 | 0.655 | 0.672 | 0.142 |
+  | 250 | 0.748 | 0.687 | 0.655 | 0.161 |
+  | 500 | 0.742 | 0.711 | 0.619 | 0.205 |
+  | 750 | 0.740 | 0.757 | 0.576 | 0.248 |
+  | 1000 | 0.726 | 0.771 | 0.525 | 0.308 |
+  | 1500 | 0.716 | 0.827 | 0.451 | 0.402 |
+  | 2000 | 0.702 | 0.867 | 0.395 | 0.477 |
+  | 3000 | 0.652 | 0.913 | 0.260 | 0.639 |
+
+- Reading: distance is not specially bad for angry until 0.6×. The weakness is angry vs
+  neutral (90 of 415 angry faces → neutral). An offset trades neutral for angry without
+  making the network better.
+- Decision (user): fine as it is; no change. If revisited: D ≈ 750, retrain variants, or
+  train on the user's own face.
+
+## 2026-12-03 — Speed: the FPGA vs Python on the PC; where the resources and the slack go
+- Benchmark: `python sw/python/bench_cpu.py`; one image, median of many runs. PC: Intel
+  Core i7-14700, PyTorch 2.8.0 (CPU), numpy 2.0.2. FPGA: measured cycles at 50 MHz.
+  Checked first: the PyTorch models match the float reference, and the plain-Python
+  versions give the golden model's classes.
+
+  | How it runs | MLP (fer4_far) | CNN (fer4_cnnc_far10) |
+  |---|---|---|
+  | **FPGA, 1 MAC per layer, 50 MHz** | **2.958 ms** | **33.49 ms** |
+  | PyTorch float, 1 thread | 0.0158 ms (PC 187× faster) | 0.255 ms (132×) |
+  | PyTorch float, 20 threads | 0.058 ms (51×) | 0.499 ms (67×) |
+  | PyTorch, batch 1000, per image | 0.0006 ms | 0.045 ms |
+  | numpy int8 golden model | 0.445 ms (6.7×) | 0.538 ms (62×) |
+  | plain Python loops, int8 | 5.28 ms (**FPGA 1.8× faster**) | 161 ms (**FPGA 4.8× faster**) |
+
+- Reading: the design is compute-bound, not memory-bound. Weights are on chip and read
+  in step with the multiply; 99.8% (MLP) and 93.6% (CNN) of cycles are multiplies. One
+  multiply per clock at 50 MHz cannot match a ~5 GHz core with vector units.
+- Resources (fer4 build) by use:
+
+  | | DSP blocks | M10K |
+  |---|---|---|
+  | MACs (MLP 2, CNN 5; 1 DSP each) | 7 | 0 |
+  | requantize (32 × 16-bit; 2 DSP each, 5 of them) | 10 | 0 |
+  | icon drawing (vga_out) | 10 | 0 |
+  | tile_builder | 1 | 0 |
+  | MLP layer-1 weights | 0 | 144 |
+  | CNN fc1 weights | 0 | 72 |
+  | frame buffer | 0 | 76 |
+  | tiles, feature maps, h | 0 | 32 |
+  | **Total** | **28 / 87** | **324 / 397** |
+
+  - M10K: 82% of blocks but 62% of bits (8-bit words in 10-bit-wide blocks, depth
+    rounding). MLAB (LUTRAM): 0 bits. The conv weights became logic ROMs (c3: 720 ALMs).
+- Timing, worst corner (slow 0C), CLOCK_50 (20 ns). Paths from
+  `quartus_sta -t critical_paths.tcl` in hw/quartus; reports in
+  results/2026-12-03_video_vga_cnn_fer4/video_vga.paths_*.txt.
+
+  | Scope | Setup slack | Slowest path | Max clock |
+  |---|---|---|---|
+  | whole chip | 5.199 ns | vga_out v → icon_rgb (the icon's maths) | 67.6 MHz |
+  | CNN | 7.086 ns | fc1 MAC acc → requant rq4 | 77.4 MHz |
+  | MLP | 7.222 ns | layer-1 MAC acc → requant | 78.3 MHz |
+
+- Estimate (not built), CNN per image, ideal scaling over output channels:
+
+  | | 1 MAC per layer | 8 MACs per layer |
+  |---|---|---|
+  | 50 MHz | 33.5 ms | ~4.2 ms |
+  | 68 MHz | 24.6 ms | ~3.1 ms |
+  | 100 MHz | 16.7 ms | ~2.1 ms |
+  | 150 MHz | 11.2 ms | ~1.4 ms |
+
+## 2026-12-03 — Direction: latency-first inference for HFT-style signals; baseline
+- From the user: the goal of the project is a trading signal for high-frequency trading.
+  The video demo above is the class version (commit bc986c2 and this log); from here the
+  work is making inference as fast as possible.
+- Baseline to beat (fer4 build, 50 MHz, one MAC per layer):
+  - MLP: 147,917 cycles = 2.958 ms. CNN: 1,674,323 cycles = 33.49 ms.
+  - Fmax 67.6 MHz (whole chip, limited by the icon); networks alone ~77–78 MHz.
+  - 3,139 ALMs (10%), 28 / 87 DSP, 324 / 397 M10K.
+  - Best CPU single-image time on the PC: MLP 15.8 µs, CNN 255 µs (PyTorch, 1 thread).
+- Plan (in order): latency measurement in hardware, then parallel MACs (NUM_MACS), then
+  a separate fast clock for the networks with pipelining, then architecture (streaming
+  input, overlapped layers, adder trees, constant weights), then precision and model
+  size. Each step must stay bit-exact against the golden model.
