@@ -14,7 +14,9 @@ module ram #(
 
     output logic [DATA_WIDTH-1:0]         rdata
 );
-    logic [DATA_WIDTH-1:0] mem [0:DEPTH-1];
+    // ramstyle: without it Quartus may silently build the RAM from flip-flops (it did
+    // for the CNN's 1152-word a3 RAM in video_vga: 8,071 registers instead of 2 M10K).
+    (* ramstyle = "M10K" *) logic [DATA_WIDTH-1:0] mem [0:DEPTH-1];
 
     //write
     always_ff @(posedge clk) begin
